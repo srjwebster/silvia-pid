@@ -1,1231 +1,2397 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Wouldn't you like to know, coffee boy</title>
+    <meta name="description" content="Live boiler telemetry and PID control for a Silvia espresso machine.">
+    <meta name="theme-color" content="#f7f3ee" id="themeColor">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a85a24' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z'/%3E%3Cpath d='M16 11h1.5a2.5 2.5 0 0 1 0 5H16'/%3E%3Cpath d='M8 3c0 1.2 1 1.8 1 3M12 3c0 1.2 1 1.8 1 3'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap">
+    <script>
+        // Resolve the theme before first paint so there is no light/dark flash.
+        (function () {
+            var theme = 'light';
+            try {
+                var saved = localStorage.getItem('theme');
+                if (saved === 'dark' || saved === 'light') {
+                    theme = saved;
+                } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+                    theme = 'dark';
+                }
+            } catch (e) { /* storage blocked: keep light */ }
+            document.documentElement.setAttribute('data-theme', theme);
+        })();
+    </script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
     <script src="/socket.io/socket.io.js"></script>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
+        /* ---------- Tokens ---------- */
         :root {
-            --bg-primary: #ffffff;
-            --bg-secondary: #f8f9fa;
-            --bg-card: #ffffff;
-            --text-primary: #2c3e50;
-            --text-secondary: #7f8c8d;
-            --border: #e0e0e0;
-            --accent: #e74c3c;
-            --accent-secondary: #3498db;
-            --success: #27ae60;
-            --warning: #f39c12;
-            --shadow: rgba(0, 0, 0, 0.1);
+            color-scheme: light;
+            --font: 'Archivo', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+            --bg: oklch(0.972 0.008 75);
+            --surface: oklch(0.993 0.004 80);
+            --surface-2: oklch(0.952 0.010 72);
+            --surface-sunk: oklch(0.928 0.012 70);
+            --ink: oklch(0.25 0.022 50);
+            --ink-2: oklch(0.42 0.020 55);
+            --ink-3: oklch(0.51 0.018 60);
+            --line: oklch(0.888 0.012 70);
+            --line-strong: oklch(0.80 0.016 65);
+
+            --accent: oklch(0.54 0.130 52);
+            --accent-soft: oklch(0.935 0.035 65);
+            --on-accent: oklch(0.99 0.010 80);
+            --ember: oklch(0.62 0.185 36);
+            --steel: oklch(0.47 0.060 235);
+            --steel-soft: oklch(0.935 0.020 235);
+            --ok: oklch(0.50 0.120 150);
+            --ok-soft: oklch(0.935 0.045 150);
+            --warn: oklch(0.53 0.120 70);
+            --warn-soft: oklch(0.945 0.060 85);
+            --danger: oklch(0.52 0.180 28);
+            --danger-soft: oklch(0.935 0.040 28);
+
+            --shadow: 0 1px 2px oklch(0.30 0.03 50 / 0.06), 0 10px 28px -16px oklch(0.30 0.03 50 / 0.22);
+            --radius: 16px;
+            --radius-sm: 10px;
+            --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
         }
 
-        body.dark-mode {
-            --bg-primary: #1a1a1a;
-            --bg-secondary: #2d2d2d;
-            --bg-card: #252525;
-            --text-primary: #e0e0e0;
-            --text-secondary: #a0a0a0;
-            --border: #404040;
-            --shadow: rgba(0, 0, 0, 0.3);
+        [data-theme="dark"] {
+            color-scheme: dark;
+            --bg: oklch(0.175 0.012 55);
+            --surface: oklch(0.212 0.014 55);
+            --surface-2: oklch(0.248 0.015 55);
+            --surface-sunk: oklch(0.19 0.013 55);
+            --ink: oklch(0.945 0.012 80);
+            --ink-2: oklch(0.80 0.015 75);
+            --ink-3: oklch(0.68 0.015 70);
+            --line: oklch(0.305 0.015 55);
+            --line-strong: oklch(0.39 0.016 55);
+
+            --accent: oklch(0.76 0.120 65);
+            --accent-soft: oklch(0.30 0.045 60);
+            --on-accent: oklch(0.20 0.020 55);
+            --ember: oklch(0.71 0.165 40);
+            --steel: oklch(0.76 0.060 235);
+            --steel-soft: oklch(0.29 0.030 235);
+            --ok: oklch(0.76 0.120 150);
+            --ok-soft: oklch(0.29 0.045 150);
+            --warn: oklch(0.80 0.120 80);
+            --warn-soft: oklch(0.31 0.050 75);
+            --danger: oklch(0.72 0.150 28);
+            --danger-soft: oklch(0.30 0.060 28);
+
+            --shadow: 0 1px 2px oklch(0 0 0 / 0.30), 0 12px 32px -18px oklch(0 0 0 / 0.70);
         }
+
+        /* ---------- Base ---------- */
+        *, *::before, *::after { box-sizing: border-box; }
+        * { margin: 0; }
+
+        html { -webkit-text-size-adjust: 100%; }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: var(--bg-primary);
-            color: var(--text-primary);
-            line-height: 1.6;
-            transition: background 0.3s, color 0.3s;
+            font-family: var(--font);
+            font-size: 1rem;
+            line-height: 1.5;
+            background: var(--bg);
+            color: var(--ink);
+            caret-color: var(--accent);
+            accent-color: var(--accent);
+            scrollbar-color: var(--line-strong) transparent;
+            -webkit-font-smoothing: antialiased;
+            min-height: 100vh;
         }
 
-        .container {
-            max-width: 1400px;
+        ::selection { background: var(--accent-soft); color: var(--ink); }
+
+        :focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+            border-radius: 6px;
+        }
+
+        button, input, select { font: inherit; color: inherit; }
+        button { cursor: pointer; }
+        button:disabled { cursor: not-allowed; }
+        [hidden] { display: none !important; }
+
+        .num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+
+        .i {
+            width: 1.125rem;
+            height: 1.125rem;
+            flex: none;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 1.75;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .sr-only {
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+            overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+        }
+
+        .shell {
+            max-width: 1320px;
             margin: 0 auto;
-            padding: 20px;
+            padding: 20px max(20px, env(safe-area-inset-right)) 32px max(20px, env(safe-area-inset-left));
         }
 
-        header {
+        /* ---------- Top bar ---------- */
+        .topbar {
             display: flex;
+            align-items: center;
             justify-content: space-between;
-            align-items: center;
-            margin-bottom: 30px;
-            padding-bottom: 20px;
-            border-bottom: 2px solid var(--border);
-        }
-
-        h1 {
-            font-size: 2rem;
-            font-weight: 600;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-        }
-
-        .header-controls {
-            display: flex;
-            gap: 15px;
-            align-items: center;
-        }
-
-        .status-indicator {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 8px 16px;
-            background: var(--bg-card);
-            border-radius: 20px;
-            border: 1px solid var(--border);
-            font-size: 0.9rem;
-        }
-
-        .status-dot {
-            width: 10px;
-            height: 10px;
-            border-radius: 50%;
-            background: var(--success);
-            animation: pulse 2s infinite;
-        }
-
-        .status-dot.disconnected {
-            background: var(--warning);
-            animation: none;
-        }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.5; }
-        }
-
-        .theme-toggle {
-            background: var(--bg-card);
-            border: 1px solid var(--border);
-            color: var(--text-primary);
-            padding: 10px 20px;
-            border-radius: 8px;
-            cursor: pointer;
-            font-size: 1.2rem;
-            transition: all 0.3s;
-        }
-
-        .theme-toggle:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px var(--shadow);
-        }
-
-        .stats-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 20px;
-            margin-bottom: 30px;
-        }
-
-        .stat-card {
-            background: var(--bg-card);
-            padding: 24px;
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            box-shadow: 0 2px 8px var(--shadow);
-            transition: transform 0.3s, box-shadow 0.3s;
-        }
-
-        .stat-card:hover {
-            transform: translateY(-4px);
-            box-shadow: 0 4px 16px var(--shadow);
-        }
-
-        .stat-label {
-            font-size: 0.9rem;
-            color: var(--text-secondary);
-            margin-bottom: 8px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
-
-        .stat-value {
-            font-size: 2.5rem;
-            font-weight: 700;
-            color: var(--accent);
-        }
-
-        .stat-value.output {
-            color: var(--accent-secondary);
-        }
-
-        .stat-value.target {
-            color: var(--success);
-        }
-
-        .controls-panel {
-            background: var(--bg-card);
-            padding: 24px;
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            box-shadow: 0 2px 8px var(--shadow);
-            margin-bottom: 30px;
-        }
-
-        .control-group {
-            margin-bottom: 24px;
-        }
-
-        .control-group:last-child {
-            margin-bottom: 0;
-        }
-
-        .control-label {
-            font-size: 1rem;
-            font-weight: 600;
-            margin-bottom: 12px;
-            display: block;
-        }
-
-        .mode-buttons {
-            display: flex;
-            gap: 12px;
-        }
-
-        .mode-btn {
-            flex: 1;
-            padding: 16px;
-            border: 2px solid var(--border);
-            background: var(--bg-secondary);
-            color: var(--text-primary);
-            border-radius: 8px;
-            font-size: 1.1rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.3s;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 8px;
-        }
-
-        .mode-btn:hover {
-            border-color: var(--accent);
-            transform: translateY(-2px);
-        }
-
-        .mode-btn.active {
-            background: var(--accent);
-            color: white;
-            border-color: var(--accent);
-        }
-
-        .temp-slider-container {
-            display: flex;
-            flex-direction: column;
-            gap: 12px;
-        }
-
-        .temp-input-row {
-            display: flex;
-            gap: 12px;
-            align-items: center;
-        }
-
-        .temp-slider {
-            flex: 1;
-            height: 8px;
-            border-radius: 4px;
-            background: var(--bg-secondary);
-            outline: none;
-            appearance: none;
-            -webkit-appearance: none;
-        }
-
-        .temp-slider::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            appearance: none;
-            width: 24px;
-            height: 24px;
-            border-radius: 50%;
-            background: var(--accent);
-            cursor: pointer;
-            transition: all 0.3s;
-        }
-
-        .temp-slider::-webkit-slider-thumb:hover {
-            transform: scale(1.2);
-        }
-
-        .temp-slider::-moz-range-thumb {
-            width: 24px;
-            height: 24px;
-            border-radius: 50%;
-            background: var(--accent);
-            cursor: pointer;
-            border: none;
-            transition: all 0.3s;
-        }
-
-        .temp-input {
-            width: 80px;
-            padding: 12px;
-            border: 2px solid var(--border);
-            background: var(--bg-secondary);
-            color: var(--text-primary);
-            border-radius: 8px;
-            font-size: 1.1rem;
-            font-weight: 600;
-            text-align: center;
-        }
-
-        .apply-btn {
-            padding: 12px 32px;
-            background: var(--success);
-            color: white;
-            border: none;
-            border-radius: 8px;
-            font-size: 1rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.3s;
-        }
-
-        .apply-btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px var(--shadow);
-        }
-
-        .apply-btn:active {
-            transform: translateY(0);
-        }
-
-        .chart-container {
-            background: var(--bg-card);
-            padding: 24px;
-            border-radius: 12px;
-            border: 1px solid var(--border);
-            box-shadow: 0 2px 8px var(--shadow);
+            gap: 16px;
             margin-bottom: 20px;
         }
 
-        #chart {
-            width: 100%;
-            height: 500px;
+        .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+
+        .brand-mark {
+            display: grid;
+            place-items: center;
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: var(--ink);
+            color: var(--bg);
+            flex: none;
+        }
+        .brand-mark .i { width: 22px; height: 22px; stroke-width: 1.6; }
+
+        .brand-text { display: flex; flex-direction: column; line-height: 1.1; min-width: 0; }
+        .brand-name {
+            font-size: 1.25rem;
+            font-weight: 750;
+            font-stretch: 118%;
+            letter-spacing: -0.01em;
+        }
+        .brand-sub { font-size: 0.8125rem; color: var(--ink-3); white-space: nowrap; }
+
+        .topbar-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+        .chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            height: 34px;
+            padding: 0 12px;
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: var(--surface);
+            font-size: 0.8125rem;
+            font-weight: 550;
+            color: var(--ink-2);
+            white-space: nowrap;
+        }
+        .chip .i { width: 15px; height: 15px; }
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--ink-3);
+            flex: none;
         }
 
-        .last-update {
+        .conn[data-state="live"] .dot { background: var(--ok); }
+        .conn[data-state="down"] .dot,
+        .conn[data-state="error"] .dot { background: var(--danger); }
+        .conn[data-state="connecting"] .dot { background: var(--warn); }
+
+        .access[data-access="readonly"] { color: var(--steel); background: var(--steel-soft); border-color: transparent; }
+        .access[data-access="relay-control"] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+
+        .icon-btn {
+            display: grid;
+            place-items: center;
+            width: 34px;
+            height: 34px;
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: var(--surface);
+            color: var(--ink-2);
+            transition: background 160ms var(--ease-out), color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+        }
+        .icon-btn:hover { color: var(--ink); border-color: var(--line-strong); }
+        .icon-btn .i { width: 17px; height: 17px; }
+        [data-theme="dark"] .icon-btn .moon,
+        [data-theme="light"] .icon-btn .sun { display: none; }
+
+        /* ---------- Panels ---------- */
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+        }
+
+        .panel-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding: 18px 20px 0;
+        }
+
+        h2 {
+            font-size: 1rem;
+            font-weight: 650;
+            letter-spacing: -0.005em;
+        }
+
+        .muted { color: var(--ink-3); font-weight: 450; }
+
+        /* ---------- Telemetry strip ---------- */
+        .telemetry { margin-bottom: 20px; overflow: hidden; }
+
+        .tele-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1.55fr) repeat(4, minmax(0, 1fr));
+        }
+
+        .tele {
+            padding: 20px 20px 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            min-width: 0;
+        }
+        .tele + .tele { border-left: 1px solid var(--line); }
+
+        .tele-label {
+            font-size: 0.8125rem;
+            font-weight: 550;
+            color: var(--ink-2);
+        }
+
+        .tele-value {
+            display: flex;
+            align-items: baseline;
+            gap: 3px;
+            font-size: 2rem;
+            line-height: 1;
+            font-weight: 600;
+            font-stretch: 108%;
+            letter-spacing: -0.02em;
+            font-variant-numeric: tabular-nums;
+            transition: color 200ms var(--ease-out);
+        }
+        .tele-value .unit {
+            font-size: 0.5em;
+            font-weight: 500;
+            color: var(--ink-3);
+            letter-spacing: 0;
+        }
+
+        .tele-boiler .tele-value {
+            font-size: 4.25rem;
+            font-weight: 650;
+            font-stretch: 112%;
+            letter-spacing: -0.035em;
+            color: var(--accent);
+        }
+        .tele-boiler .tele-value .unit { font-size: 0.36em; }
+
+        .telemetry.stale .tele-value { color: var(--ink-3); }
+
+        .tele-foot {
+            font-size: 0.8125rem;
+            color: var(--ink-3);
+            margin-top: auto;
+            padding-top: 4px;
+        }
+        .tele-foot.warn { color: var(--warn); }
+
+        /* Offset stepper */
+        .offset {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            margin-top: auto;
+            padding-top: 4px;
+            font-size: 0.8125rem;
+            color: var(--ink-3);
+        }
+        .offset-field { display: inline-flex; align-items: center; gap: 4px; }
+        .offset-field input {
+            width: 3.6em;
+            height: 28px;
+            padding: 0 4px;
+            border: 1px solid var(--line);
+            border-radius: 7px;
+            background: var(--surface-2);
             text-align: center;
-            color: var(--text-secondary);
-            font-size: 0.9rem;
-            margin-top: 10px;
+            font-variant-numeric: tabular-nums;
+            -moz-appearance: textfield;
+        }
+        .offset-field input::-webkit-outer-spin-button,
+        .offset-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+        .mini {
+            width: 28px;
+            height: 28px;
+            border-radius: 7px;
+            border: 1px solid transparent;
+            background: transparent;
+            color: var(--ink-2);
+            font-size: 1rem;
+            line-height: 1;
+        }
+        .mini:hover { background: var(--surface-2); border-color: var(--line); color: var(--ink); }
+
+        /* Badges & pills */
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            height: 26px;
+            padding: 0 10px;
+            border-radius: 999px;
+            background: var(--surface-2);
+            color: var(--ink-2);
+            font-size: 0.8125rem;
+            font-weight: 600;
+            white-space: nowrap;
+            font-variant-numeric: tabular-nums;
+        }
+        .badge[data-mode="espresso"] { background: var(--accent-soft); color: var(--accent); }
+        .badge[data-mode="steam"] { background: var(--steel-soft); color: var(--steel); }
+        .badge[data-pid="recovery"] { background: var(--warn-soft); color: var(--warn); }
+        .badge[data-pid="normal"] { background: var(--surface-2); color: var(--ink-2); }
+
+        .state-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 32px; }
+
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            height: 32px;
+            padding: 0 13px 0 11px;
+            border-radius: 999px;
+            font-size: 0.9375rem;
+            font-weight: 650;
+            background: var(--surface-2);
+            color: var(--ink-2);
+        }
+        .pill[data-state="ready"] { background: var(--ok-soft); color: var(--ok); }
+        .pill[data-state="ready"] .dot { background: var(--ok); }
+        .pill[data-state="heating"] { background: var(--warn-soft); color: var(--warn); }
+        .pill[data-state="heating"] .dot { background: var(--warn); animation: heat 1.6s var(--ease-out) infinite; }
+        .pill[data-state="offline"] { background: var(--danger-soft); color: var(--danger); }
+        .pill[data-state="offline"] .dot { background: var(--danger); }
+
+        @keyframes heat {
+            0% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--warn) 55%, transparent); }
+            100% { box-shadow: 0 0 0 7px color-mix(in oklch, var(--warn) 0%, transparent); }
         }
 
-            .api-key-panel {
-                background: var(--bg-card);
-                padding: 20px;
-                border-radius: 12px;
-                border: 1px solid var(--border);
-                box-shadow: 0 2px 8px var(--shadow);
-                margin-top: 20px;
-            }
+        /* Duty bar */
+        .duty-bar {
+            position: relative;
+            height: 8px;
+            margin-top: auto;
+            border-radius: 999px;
+            background: var(--surface-sunk);
+            overflow: hidden;
+        }
+        .duty-bar span {
+            position: absolute;
+            inset: 0;
+            background: var(--ember);
+            border-radius: inherit;
+            transform-origin: left center;
+            transform: scaleX(0);
+            transition: transform 450ms var(--ease-out);
+        }
 
-            .api-key-label {
-                display: block;
-                font-size: 0.9rem;
-                font-weight: 600;
-                color: var(--text-primary);
-                margin-bottom: 10px;
-            }
+        /* Temperature rail: boiler, grouphead estimate and setpoint on one scale */
+        .rail {
+            border-top: 1px solid var(--line);
+            padding: 30px 24px 14px;
+            background: var(--surface-2);
+        }
+        .rail-track {
+            position: relative;
+            height: 10px;
+            border-radius: 999px;
+            background: var(--surface-sunk);
+            box-shadow: inset 0 1px 2px oklch(0.3 0.03 50 / 0.10);
+        }
+        .rail-fill {
+            position: absolute;
+            left: 0; top: 0; bottom: 0;
+            width: 0;
+            border-radius: inherit;
+            background: linear-gradient(90deg, var(--steel) 0%, var(--accent) 55%, var(--ember) 100%);
+            opacity: 0.85;
+            transition: width 600ms var(--ease-out);
+        }
+        .rail-band {
+            position: absolute;
+            top: -4px; bottom: -4px;
+            border-radius: 4px;
+            background: color-mix(in oklch, var(--ok) 22%, transparent);
+            border: 1px solid color-mix(in oklch, var(--ok) 55%, transparent);
+            transition: left 600ms var(--ease-out), width 600ms var(--ease-out);
+        }
+        .rail-mark {
+            position: absolute;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            transition: left 600ms var(--ease-out);
+        }
+        .rail-boiler {
+            width: 18px; height: 18px;
+            border-radius: 50%;
+            background: var(--surface);
+            border: 4px solid var(--accent);
+            box-shadow: 0 2px 6px oklch(0.3 0.03 50 / 0.25);
+            z-index: 3;
+        }
+        .rail-boiler b {
+            position: absolute;
+            bottom: calc(100% + 6px);
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: var(--accent);
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+        .rail-group {
+            width: 12px; height: 12px;
+            background: var(--surface);
+            border: 2px solid var(--ink-2);
+            transform: translate(-50%, -50%) rotate(45deg);
+            z-index: 2;
+        }
+        .rail-target {
+            width: 3px; height: 22px;
+            border-radius: 2px;
+            background: var(--steel);
+            z-index: 1;
+        }
+        .rail-scale {
+            position: relative;
+            height: 18px;
+            margin-top: 8px;
+            font-size: 0.6875rem;
+            color: var(--ink-3);
+            font-variant-numeric: tabular-nums;
+        }
+        .rail-scale span { position: absolute; transform: translateX(-50%); }
+        .rail-scale span:first-child { transform: none; }
+        .rail-scale span:last-child { transform: translateX(-100%); }
+        .rail-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px 16px;
+            margin-top: 4px;
+            font-size: 0.75rem;
+            color: var(--ink-3);
+        }
+        .rail-legend span { display: inline-flex; align-items: center; gap: 6px; }
+        .lg-boiler { width: 10px; height: 10px; border-radius: 50%; border: 3px solid var(--accent); }
+        .lg-group { width: 8px; height: 8px; border: 2px solid var(--ink-2); transform: rotate(45deg); }
+        .lg-target { width: 3px; height: 12px; border-radius: 2px; background: var(--steel); }
+        .lg-band { width: 14px; height: 8px; border-radius: 3px; background: color-mix(in oklch, var(--ok) 22%, transparent); border: 1px solid color-mix(in oklch, var(--ok) 55%, transparent); }
 
-            .api-key-input-group {
-                display: flex;
-                gap: 10px;
-                align-items: center;
-            }
+        /* ---------- Workspace ---------- */
+        .workspace {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 372px;
+            gap: 20px;
+            align-items: start;
+        }
 
-            .api-key-input {
-                flex: 1;
-                padding: 10px 12px;
-                border: 2px solid var(--border);
-                background: var(--bg-secondary);
-                color: var(--text-primary);
-                border-radius: 8px;
-                font-size: 1rem;
-                font-family: monospace;
-            }
+        .side { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 
-            .api-key-input:focus {
-                outline: none;
-                border-color: var(--accent);
-            }
+        /* Chart */
+        .chart-panel { min-width: 0; }
+        .chart-tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 
-            .api-key-checkbox-label {
-                display: flex;
-                align-items: center;
-                gap: 5px;
-                font-size: 0.9rem;
-                color: var(--text-secondary);
-                cursor: pointer;
-                user-select: none;
-            }
+        .legend { display: flex; gap: 14px; font-size: 0.8125rem; color: var(--ink-2); flex-wrap: wrap; }
+        .legend span { display: inline-flex; align-items: center; gap: 6px; }
+        .sw { display: inline-block; flex: none; }
+        .sw-boiler { width: 16px; height: 3px; border-radius: 2px; background: var(--accent); }
+        .sw-target { width: 16px; height: 0; border-top: 2px dashed var(--steel); }
+        .sw-duty { width: 14px; height: 10px; border-radius: 3px; background: color-mix(in oklch, var(--ember) 35%, transparent); border-top: 2px solid var(--ember); }
 
-            .api-key-checkbox {
-                cursor: pointer;
-            }
-
-            .api-key-save-btn {
-                padding: 10px 20px;
-                background: var(--accent);
-                color: white;
-                border: none;
-                border-radius: 8px;
-                font-size: 0.9rem;
-                font-weight: 600;
-                cursor: pointer;
-                transition: all 0.3s;
-            }
-
-            .api-key-save-btn:hover {
-                transform: translateY(-2px);
-                box-shadow: 0 4px 12px var(--shadow);
-            }
-
-            .api-key-status {
-                margin-top: 10px;
-                font-size: 0.85rem;
-                color: var(--text-secondary);
-            }
-
-            .api-key-status.saved {
-                color: var(--success);
-            }
-
-            .api-key-status.error {
-                color: var(--danger);
-            }
-
-            @media (max-width: 768px) {
-                .container {
-                    padding: 10px;
-                }
-
-                h1 {
-                    font-size: 1.5rem;
-                }
-
-                .stats-grid {
-                    grid-template-columns: 1fr;
-                }
-
-                .mode-buttons {
-                    flex-direction: column;
-                }
-
-                #chart {
-                    height: 400px;
-                }
-
-                .header-controls {
-                    flex-direction: column;
-                    gap: 10px;
-                }
-
-                .api-key-input-group {
-                    flex-direction: column;
-                    align-items: stretch;
-                }
-
-                .api-key-save-btn {
-                    width: 100%;
-                }
-            }
-
-        .notification {
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            padding: 16px 24px;
-            background: var(--success);
-            color: white;
+        .seg {
+            display: inline-flex;
+            padding: 3px;
+            border-radius: 11px;
+            background: var(--surface-2);
+            border: 1px solid var(--line);
+        }
+        .seg button {
+            min-width: 44px;
+            height: 30px;
+            padding: 0 10px;
+            border: 0;
             border-radius: 8px;
-            box-shadow: 0 4px 16px var(--shadow);
-            z-index: 1000;
-            animation: slideIn 0.3s;
+            background: transparent;
+            color: var(--ink-2);
+            font-size: 0.8125rem;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            transition: background 160ms var(--ease-out), color 160ms var(--ease-out);
+        }
+        .seg button:hover { color: var(--ink); }
+        .seg button[aria-pressed="true"] {
+            background: var(--surface);
+            color: var(--ink);
+            box-shadow: 0 1px 2px oklch(0.3 0.03 50 / 0.12), 0 0 0 1px var(--line);
         }
 
-        @keyframes slideIn {
-            from {
-                transform: translateX(400px);
-                opacity: 0;
-            }
-            to {
-                transform: translateX(0);
-                opacity: 1;
+        .chart-wrap { position: relative; padding: 8px 12px 0 8px; }
+        #chart { width: 100%; height: 400px; }
+
+        .chart-empty {
+            position: absolute;
+            inset: 8px 12px 0 8px;
+            display: grid;
+            place-items: center;
+            text-align: center;
+            padding: 24px;
+            color: var(--ink-3);
+            font-size: 0.9375rem;
+            pointer-events: none;
+        }
+        .chart-empty strong { display: block; color: var(--ink-2); font-weight: 600; margin-bottom: 4px; }
+
+        .panel-foot {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            padding: 10px 20px 16px;
+            font-size: 0.8125rem;
+            color: var(--ink-3);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Controls */
+        .control-body { padding: 14px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+        .divider { height: 1px; background: var(--line); border: 0; margin: 4px 0; }
+
+        .modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+
+        .mode-btn {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            min-height: 84px;
+            padding: 12px 12px 10px;
+            border-radius: 12px;
+            border: 1px solid var(--line);
+            background: var(--surface);
+            text-align: left;
+            transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out);
+        }
+        .mode-btn .i { width: 20px; height: 20px; color: var(--ink-3); margin-bottom: 6px; }
+        .mode-btn .m-label { font-weight: 650; font-size: 0.9375rem; }
+        .mode-btn .m-sub { font-size: 0.75rem; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .mode-btn:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-2); }
+        .mode-btn:disabled { opacity: 0.55; }
+        .mode-btn[aria-busy="true"] { opacity: 1; }
+        .mode-btn[aria-busy="true"] .m-sub::after { content: ' · switching'; }
+
+        .mode-btn[data-mode="espresso"][aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+        .mode-btn[data-mode="steam"][aria-pressed="true"] { background: var(--steel-soft); border-color: var(--steel); color: var(--steel); }
+        .mode-btn[data-mode="off"][aria-pressed="true"] { background: var(--surface-sunk); border-color: var(--ink-3); color: var(--ink); }
+        .mode-btn[aria-pressed="true"] .i,
+        .mode-btn[aria-pressed="true"] .m-sub { color: inherit; }
+
+        .steam-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            font-size: 0.875rem;
+            color: var(--ink-2);
+        }
+
+        .select {
+            height: 34px;
+            padding: 0 30px 0 10px;
+            border-radius: 9px;
+            border: 1px solid var(--line);
+            background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23887' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 8px center / 14px;
+            appearance: none;
+            -webkit-appearance: none;
+            font-size: 0.875rem;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .steam-progress {
+            height: 4px;
+            border-radius: 999px;
+            background: var(--surface-sunk);
+            overflow: hidden;
+        }
+        .steam-progress span {
+            display: block;
+            height: 100%;
+            background: var(--steel);
+            transform-origin: left center;
+            transition: transform 1s linear;
+        }
+
+        .setpoint-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+        .setpoint-read {
+            font-size: 1.75rem;
+            font-weight: 650;
+            font-stretch: 108%;
+            letter-spacing: -0.02em;
+            font-variant-numeric: tabular-nums;
+            line-height: 1;
+        }
+        .setpoint-read small { font-size: 0.5em; color: var(--ink-3); font-weight: 500; letter-spacing: 0; }
+        .setpoint-group { font-size: 0.8125rem; color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
+
+        .range { width: 100%; height: 28px; margin: 0; cursor: pointer; }
+        .range:disabled { cursor: not-allowed; opacity: 0.5; }
+
+        .presets { display: flex; gap: 6px; flex-wrap: wrap; }
+        .preset {
+            height: 30px;
+            padding: 0 11px;
+            border-radius: 999px;
+            border: 1px solid var(--line);
+            background: var(--surface);
+            font-size: 0.8125rem;
+            font-weight: 600;
+            color: var(--ink-2);
+            font-variant-numeric: tabular-nums;
+            transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out);
+        }
+        .preset:hover:not(:disabled) { border-color: var(--line-strong); color: var(--ink); }
+        .preset[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+        .preset:disabled { opacity: 0.5; }
+
+        .row { display: flex; gap: 8px; align-items: stretch; }
+
+        .field {
+            height: 42px;
+            padding: 0 12px;
+            border-radius: 10px;
+            border: 1px solid var(--line);
+            background: var(--surface-2);
+            min-width: 0;
+            transition: border-color 160ms var(--ease-out), background 160ms var(--ease-out);
+        }
+        .field:hover { border-color: var(--line-strong); }
+        .field:focus { outline: none; border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent); }
+        .field[aria-invalid="true"] { border-color: var(--danger); }
+        .field.num-field { width: 84px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            height: 42px;
+            padding: 0 16px;
+            border-radius: 10px;
+            border: 1px solid var(--line);
+            background: var(--surface);
+            font-size: 0.9375rem;
+            font-weight: 650;
+            white-space: nowrap;
+            transition: background 160ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out), opacity 160ms;
+        }
+        .btn:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-2); }
+        .btn:disabled { opacity: 0.45; }
+        .btn.primary { flex: 1; background: var(--ink); border-color: var(--ink); color: var(--bg); }
+        .btn.primary:hover:not(:disabled) { background: color-mix(in oklch, var(--ink) 88%, var(--accent)); border-color: transparent; }
+        .btn.small { height: 34px; padding: 0 12px; font-size: 0.8125rem; border-radius: 9px; }
+        .btn.ghost { background: transparent; }
+        .btn.link { border: 0; background: none; padding: 0; height: auto; color: var(--ink-3); font-weight: 550; font-size: 0.8125rem; text-decoration: underline; text-underline-offset: 3px; }
+        .btn.link:hover:not(:disabled) { background: none; color: var(--ink); }
+        .btn[aria-busy="true"] { opacity: 0.7; cursor: progress; }
+
+        .hint { font-size: 0.8125rem; color: var(--ink-3); line-height: 1.45; }
+        .hint.error { color: var(--danger); }
+        .hint.ok { color: var(--ok); }
+
+        /* Read-only panel */
+        .ro-body { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+        .ro-title { display: flex; align-items: center; gap: 10px; }
+        .ro-icon {
+            display: grid; place-items: center;
+            width: 34px; height: 34px;
+            border-radius: 10px;
+            background: var(--steel-soft);
+            color: var(--steel);
+            flex: none;
+        }
+        .ro-body p { font-size: 0.9375rem; color: var(--ink-2); max-width: 60ch; }
+        .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+        .facts div { background: var(--surface-2); padding: 10px 12px; }
+        .facts dt { font-size: 0.75rem; color: var(--ink-3); }
+        .facts dd { font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .facts dd.ok { color: var(--ok); }
+        .facts dd.bad { color: var(--danger); }
+
+        /* Drawers */
+        .drawers { overflow: hidden; }
+        .drawer + .drawer { border-top: 1px solid var(--line); }
+        .drawer summary {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 15px 20px;
+            cursor: pointer;
+            list-style: none;
+            font-weight: 650;
+            user-select: none;
+        }
+        .drawer summary::-webkit-details-marker { display: none; }
+        .drawer summary:hover { background: var(--surface-2); }
+        .drawer summary:focus-visible { outline-offset: -2px; border-radius: 0; }
+        .drawer summary > .i:first-child { color: var(--ink-3); }
+        .drawer summary .grow { flex: 1; }
+        .drawer summary .chev { color: var(--ink-3); transition: transform 200ms var(--ease-out); }
+        .drawer[open] summary .chev { transform: rotate(180deg); }
+        .drawer-body { padding: 4px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
+
+        .chip.small { height: 24px; padding: 0 9px; font-size: 0.75rem; }
+        .chip[data-key="saved"] { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+        .chip[data-key="error"] { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
+
+        .pid-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+        .pid-set { border: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+        .pid-set legend { font-size: 0.8125rem; font-weight: 650; color: var(--ink-2); margin-bottom: 2px; padding: 0; }
+        .pid-field { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; gap: 8px; }
+        .pid-field span { font-size: 0.8125rem; font-weight: 600; color: var(--ink-3); }
+        .pid-field .field { height: 36px; width: 100%; font-variant-numeric: tabular-nums; padding: 0 10px; }
+        .pid-field .field[data-dirty="true"] { border-color: var(--accent); background: var(--accent-soft); }
+
+        /* Pending access skeleton */
+        .pending-body { padding: 20px; display: flex; flex-direction: column; gap: 10px; }
+        .skel { height: 14px; border-radius: 7px; background: var(--surface-2); }
+        .skel.tall { height: 84px; border-radius: 12px; }
+
+        /* Footer */
+        .foot {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+            flex-wrap: wrap;
+            margin-top: 24px;
+            font-size: 0.8125rem;
+            color: var(--ink-3);
+        }
+
+        /* Toasts */
+        .toasts {
+            position: fixed;
+            top: 16px;
+            right: 16px;
+            z-index: 50;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 8px;
+            pointer-events: none;
+            max-width: min(380px, calc(100vw - 32px));
+        }
+        .toast {
+            pointer-events: auto;
+            padding: 11px 14px;
+            border-radius: 12px;
+            background: var(--ink);
+            color: var(--bg);
+            font-size: 0.875rem;
+            font-weight: 550;
+            line-height: 1.4;
+            box-shadow: 0 12px 32px -12px oklch(0 0 0 / 0.45);
+            opacity: 0;
+            transform: translateY(-8px) scale(0.98);
+            transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out);
+        }
+        .toast.in { opacity: 1; transform: none; }
+        .toast-error { background: var(--danger); color: oklch(0.99 0.01 80); }
+        .toast-warn { background: var(--warn-soft); color: var(--warn); border: 1px solid color-mix(in oklch, var(--warn) 40%, transparent); }
+        [data-theme="dark"] .toast-error { color: oklch(0.18 0.02 30); }
+
+        /* ---------- Responsive ---------- */
+        @media (max-width: 1100px) {
+            .tele-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+            .tele-boiler { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
+            .tele-boiler + .tele { border-left: 0; }
+            .workspace { grid-template-columns: minmax(0, 1fr); }
+            body[data-access="control"] .side { order: -1; }
+            .side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+            .side > .panel:only-child,
+            .side > .readonly-panel { grid-column: 1 / -1; }
+        }
+
+        @media (max-width: 760px) {
+            .side { display: flex; }
+        }
+
+        @media (max-width: 640px) {
+            .shell { padding: 14px 14px 24px; }
+            .topbar { margin-bottom: 14px; }
+            .brand-sub { display: none; }
+            .access .long { display: none; }
+            .tele-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .tele { padding: 16px; }
+            .tele:nth-child(4) { border-left: 0; }
+            .tele:nth-child(2), .tele:nth-child(3) { border-bottom: 1px solid var(--line); }
+            .tele-boiler .tele-value { font-size: 3.5rem; }
+            .tele-value { font-size: 1.625rem; }
+            .rail { padding: 28px 16px 12px; }
+            #chart { height: 300px; }
+            .panel-head { padding: 16px 16px 0; }
+            .control-body, .ro-body { padding: 14px 16px 16px; }
+            .drawer summary { padding: 14px 16px; }
+            .drawer-body { padding: 4px 16px 16px; }
+            .pid-grid { grid-template-columns: 1fr; }
+            .toasts { top: auto; bottom: 16px; left: 16px; right: 16px; align-items: stretch; max-width: none; }
+            .toast { transform: translateY(8px); }
+        }
+
+        @media (max-width: 380px) {
+            .tele-boiler .tele-value { font-size: 3rem; }
+            .chip.conn #connText { display: none; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
             }
         }
     </style>
 </head>
-<body>
-    <div class="container">
-        <header>
-            <h1>
-                <span>☕</span>
-                Silvia PID Controller
-            </h1>
-            <div class="header-controls">
-                <div class="status-indicator">
-                    <div class="status-dot" id="statusDot"></div>
-                    <span id="statusText">Connecting...</span>
-                </div>
-                <button class="theme-toggle" id="themeToggle" title="Toggle dark mode">
-                    🌙
+<body data-access="pending">
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <defs>
+            <symbol id="i-cup" viewBox="0 0 24 24"><path d="M4 9h12v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9z"/><path d="M16 11h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3c0 1.2 1 1.8 1 3M12 3c0 1.2 1 1.8 1 3"/></symbol>
+            <symbol id="i-steam" viewBox="0 0 24 24"><path d="M8 21c-2-2.5 2-4.5 0-7s2-4.5 0-7"/><path d="M12 21c-2-2.5 2-4.5 0-7s2-4.5 0-7"/><path d="M16 21c-2-2.5 2-4.5 0-7s2-4.5 0-7"/></symbol>
+            <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></symbol>
+            <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+            <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></symbol>
+            <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+            <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></symbol>
+            <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M10.8 12.2 20 3M16 7l3 3M14 9l2 2"/></symbol>
+            <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+            <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+        </defs>
+    </svg>
+
+    <div class="shell">
+        <header class="topbar">
+            <div class="brand">
+                <span class="brand-mark"><svg class="i"><use href="#i-cup"/></svg></span>
+                <span class="brand-text">
+                    <span class="brand-name">Silvia</span>
+                    <span class="brand-sub">Boiler PID controller</span>
+                </span>
+            </div>
+            <div class="topbar-meta">
+                <span class="chip access" id="accessBadge" hidden>
+                    <svg class="i" id="accessIcon"><use href="#i-lock"/></svg>
+                    <span id="accessText"><span class="long">Public </span>Read-Only<span class="long"> Telemetry</span></span>
+                </span>
+                <span class="chip conn" id="connChip" data-state="connecting" title="Live feed status">
+                    <span class="dot"></span><span id="connText">Connecting…</span>
+                </span>
+                <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch to dark theme">
+                    <svg class="i moon"><use href="#i-moon"/></svg>
+                    <svg class="i sun"><use href="#i-sun"/></svg>
                 </button>
             </div>
         </header>
 
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-label">Current Temperature</div>
-                    <div class="stat-value" id="currentTemp">--</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-label">Target Temperature</div>
-                    <div class="stat-value target" id="targetTemp">--</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-label">Heater Output</div>
-                    <div class="stat-value output" id="outputPercent">--</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-label">Machine State</div>
-                    <div class="stat-value" id="machineState">--</div>
-                    <div class="stat-label" style="font-size: 0.75rem; margin-top: 5px; opacity: 0.7;" id="machineStateDesc"></div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-label">PID Mode</div>
-                    <div class="stat-value" id="pidMode">--</div>
-                    <div class="stat-label" style="font-size: 0.75rem; margin-top: 5px; opacity: 0.7;" id="pidModeDesc"></div>
-                </div>
-            </div>
-
-        <div class="controls-panel">
-            <div class="control-group">
-                <label class="control-label">Mode</label>
-                <div class="mode-buttons">
-                    <button class="mode-btn active" id="espressoBtn" data-mode="espresso">
-                        <span>☕</span> Espresso
-                    </button>
-                    <button class="mode-btn" id="steamBtn" data-mode="steam">
-                        <span>🫖</span> Steam
-                    </button>
-                </div>
-            </div>
-
-            <div class="control-group">
-                <label class="control-label">Target Temperature: <span id="tempDisplay">100</span>°C</label>
-                <div class="temp-slider-container">
-                    <div class="temp-input-row">
-                        <input type="range" class="temp-slider" id="tempSlider" min="80" max="150" value="100" step="1">
-                        <input type="number" class="temp-input" id="tempInput" min="80" max="150" value="100">
+        <main>
+            <section class="panel telemetry" id="telemetry" aria-label="Live telemetry">
+                <div class="tele-grid">
+                    <div class="tele tele-boiler">
+                        <div class="tele-label">Boiler</div>
+                        <div class="tele-value" aria-live="off"><span id="boilerTemp">--.-</span><span class="unit">°C</span></div>
+                        <div class="tele-foot" id="readingAge">Waiting for the first reading</div>
                     </div>
-                    <button class="apply-btn" id="applyBtn">Apply Temperature</button>
+                    <div class="tele tele-group">
+                        <div class="tele-label">Grouphead <span class="muted">est.</span></div>
+                        <div class="tele-value"><span id="groupTemp">--.-</span><span class="unit">°C</span></div>
+                        <div class="offset" role="group" aria-label="Grouphead offset below boiler">
+                            <button class="mini" id="offsetDown" type="button" aria-label="Decrease offset by 0.5 °C">−</button>
+                            <label class="offset-field">
+                                <span>−</span>
+                                <input id="offsetInput" type="number" min="0" max="30" step="0.5" inputmode="decimal" aria-label="Offset in °C">
+                                <span>°C</span>
+                            </label>
+                            <button class="mini" id="offsetUp" type="button" aria-label="Increase offset by 0.5 °C">+</button>
+                        </div>
+                    </div>
+                    <div class="tele tele-target">
+                        <div class="tele-label">Setpoint</div>
+                        <div class="tele-value"><span id="targetTemp">--</span><span class="unit" id="targetUnit">°C</span></div>
+                        <div class="tele-foot"><span class="badge" id="modeBadge">Mode unknown</span></div>
+                    </div>
+                    <div class="tele tele-duty">
+                        <div class="tele-label">Heater duty</div>
+                        <div class="tele-value"><span id="dutyValue">--</span><span class="unit">%</span></div>
+                        <div class="duty-bar" id="dutyMeter" role="meter" aria-label="Heater duty" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="dutyFill"></span></div>
+                    </div>
+                    <div class="tele tele-state">
+                        <div class="tele-label">Machine</div>
+                        <div class="state-row">
+                            <span class="pill" id="statePill" data-state="unknown"><span class="dot"></span><span id="stateText">Unknown</span></span>
+                            <span class="badge" id="pidBadge" title="PID gain set in use">PID –</span>
+                        </div>
+                        <div class="tele-foot" id="stateDesc">Waiting for the machine to report in.</div>
+                    </div>
                 </div>
-            </div>
-        </div>
 
-            <div class="chart-container">
-                <div id="chart"></div>
-                <div class="last-update">Last update: <span id="lastUpdate">--</span></div>
-            </div>
-
-            <div class="api-key-panel">
-                <label class="api-key-label">API Key:</label>
-                <div class="api-key-input-group">
-                    <input type="password" id="apiKeyInput" class="api-key-input" placeholder="Enter API key for write operations">
-                    <label class="api-key-checkbox-label">
-                        <input type="checkbox" id="apiKeyShow" class="api-key-checkbox">
-                        Show
-                    </label>
-                    <button id="apiKeySave" class="api-key-save-btn">Save</button>
+                <div class="rail" aria-hidden="true">
+                    <div class="rail-track">
+                        <div class="rail-fill" id="railFill"></div>
+                        <div class="rail-band" id="railBand" hidden></div>
+                        <div class="rail-mark rail-target" id="railTarget" hidden></div>
+                        <div class="rail-mark rail-group" id="railGroup" hidden></div>
+                        <div class="rail-mark rail-boiler" id="railBoiler" hidden><b id="railBoilerLabel"></b></div>
+                    </div>
+                    <div class="rail-scale" id="railScale"></div>
+                    <div class="rail-legend">
+                        <span><i class="lg-boiler"></i>Boiler</span>
+                        <span><i class="lg-group"></i>Grouphead est.</span>
+                        <span><i class="lg-target"></i>Setpoint</span>
+                        <span><i class="lg-band"></i>±2 °C of setpoint</span>
+                    </div>
                 </div>
-                <div class="api-key-status" id="apiKeyStatus"></div>
+            </section>
+
+            <div class="workspace">
+                <section class="panel chart-panel" aria-labelledby="chartTitle">
+                    <div class="panel-head">
+                        <h2 id="chartTitle">Boiler history</h2>
+                        <div class="chart-tools">
+                            <div class="legend" aria-hidden="true">
+                                <span><i class="sw sw-boiler"></i>Boiler</span>
+                                <span><i class="sw sw-target"></i>Setpoint</span>
+                                <span><i class="sw sw-duty"></i>Heater</span>
+                            </div>
+                            <div class="seg" role="group" aria-label="Time window" id="windowSeg">
+                                <button type="button" data-window="5m" aria-pressed="false">5m</button>
+                                <button type="button" data-window="10m" aria-pressed="true">10m</button>
+                                <button type="button" data-window="1h" aria-pressed="false">1h</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chart-wrap">
+                        <div id="chart" role="img" aria-label="Boiler temperature, setpoint and heater duty over time"></div>
+                        <div class="chart-empty" id="chartEmpty">
+                            <div><strong>No readings yet</strong>The boiler hasn't said anything. Readings appear once the machine is heating.</div>
+                        </div>
+                    </div>
+                    <div class="panel-foot">
+                        <span id="lastUpdate">Last reading: none yet</span>
+                        <span id="pointCount"></span>
+                    </div>
+                </section>
+
+                <aside class="side" id="controls" aria-label="Machine controls">
+                    <section class="panel" id="accessPending" aria-busy="true" aria-label="Checking access">
+                        <div class="pending-body">
+                            <div class="skel" style="width:40%"></div>
+                            <div class="skel tall"></div>
+                            <div class="skel" style="width:70%"></div>
+                        </div>
+                    </section>
+
+                    <section class="panel readonly-panel" id="readonlyPanel" hidden aria-labelledby="roTitle">
+                        <div class="ro-body">
+                            <div class="ro-title">
+                                <span class="ro-icon"><svg class="i"><use href="#i-lock"/></svg></span>
+                                <h2 id="roTitle">Public Read-Only Telemetry</h2>
+                            </div>
+                            <p>You're watching a live mirror of the machine. Mode, setpoint and PID changes only work from the local network.</p>
+                            <dl class="facts">
+                                <div><dt>Raspberry Pi link</dt><dd id="roPiLink">Checking…</dd></div>
+                                <div><dt>Last heard</dt><dd id="roLastSeen">–</dd></div>
+                            </dl>
+                            <div>
+                                <button class="btn link" id="unlockBtn" type="button">I have remote write access</button>
+                                <p class="hint" id="unlockHint" hidden>This relay has remote writes turned off, so controls stay hidden.</p>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="panel control-panel" id="controlPanel" hidden aria-labelledby="modeTitle">
+                        <div class="panel-head"><h2 id="modeTitle">Mode</h2></div>
+                        <div class="control-body">
+                            <div class="modes" role="group" aria-labelledby="modeTitle">
+                                <button class="mode-btn" type="button" data-mode="espresso" aria-pressed="false">
+                                    <svg class="i"><use href="#i-cup"/></svg>
+                                    <span class="m-label">Espresso</span>
+                                    <span class="m-sub" id="espressoSub">100 °C</span>
+                                </button>
+                                <button class="mode-btn" type="button" data-mode="steam" aria-pressed="false">
+                                    <svg class="i"><use href="#i-steam"/></svg>
+                                    <span class="m-label">Steam</span>
+                                    <span class="m-sub" id="steamSub">140 °C</span>
+                                </button>
+                                <button class="mode-btn" type="button" data-mode="off" aria-pressed="false">
+                                    <svg class="i"><use href="#i-power"/></svg>
+                                    <span class="m-label">Off</span>
+                                    <span class="m-sub">Heater idle</span>
+                                </button>
+                            </div>
+                            <div class="steam-progress" id="steamProgress" hidden><span id="steamProgressFill"></span></div>
+                            <div class="steam-row">
+                                <label for="steamDuration">Steam returns to espresso after</label>
+                                <select class="select" id="steamDuration">
+                                    <option value="60">1 min</option>
+                                    <option value="120">2 min</option>
+                                    <option value="180">3 min</option>
+                                    <option value="300">5 min</option>
+                                    <option value="480">8 min</option>
+                                    <option value="600">10 min</option>
+                                </select>
+                            </div>
+
+                            <hr class="divider">
+
+                            <div class="setpoint-head">
+                                <div>
+                                    <h2 id="setpointTitle" style="margin-bottom:6px">Setpoint</h2>
+                                    <div class="setpoint-read"><span id="setpointOut">100</span><small> °C boiler</small></div>
+                                </div>
+                                <div class="setpoint-group">≈ <span id="setpointGroup">90</span> °C<br>at the group</div>
+                            </div>
+                            <input class="range" type="range" id="tempSlider" min="80" max="150" step="1" value="100" aria-labelledby="setpointTitle">
+                            <div class="presets" id="presets" role="group" aria-label="Setpoint presets"></div>
+                            <div class="row">
+                                <input class="field num-field" type="number" id="tempInput" min="80" max="150" step="1" value="100" inputmode="numeric" aria-label="Setpoint in °C">
+                                <button class="btn primary" id="applyBtn" type="button">Set 100 °C</button>
+                            </div>
+                            <p class="hint" id="setpointHint">Saved as the default for the current mode.</p>
+                            <button class="btn link" id="relockBtn" type="button" hidden>Back to read-only view</button>
+                        </div>
+                    </section>
+
+                    <section class="panel drawers" id="advancedPanel" hidden aria-label="Access and tuning">
+                        <details class="drawer" id="keyDrawer">
+                            <summary>
+                                <svg class="i"><use href="#i-key"/></svg>
+                                <span class="grow">API key</span>
+                                <span class="chip small" id="keyChip" data-key="empty">Not set</span>
+                                <svg class="i chev"><use href="#i-chev"/></svg>
+                            </summary>
+                            <form class="drawer-body" id="apiKeyForm" autocomplete="off">
+                                <label class="sr-only" for="apiKeyInput">API key</label>
+                                <div class="row">
+                                    <input class="field" style="flex:1" type="password" id="apiKeyInput" placeholder="Key for write operations" spellcheck="false" autocapitalize="off">
+                                    <button class="btn small ghost" id="apiKeyShow" type="button" aria-pressed="false" style="height:42px">Show</button>
+                                </div>
+                                <div class="row">
+                                    <button class="btn primary" type="submit">Save key</button>
+                                    <button class="btn" id="apiKeyClear" type="button">Clear</button>
+                                </div>
+                                <p class="hint" id="apiKeyStatus">Stored only in this browser and sent as the X-API-Key header.</p>
+                            </form>
+                        </details>
+                        <details class="drawer" id="pidDrawer">
+                            <summary>
+                                <svg class="i"><use href="#i-sliders"/></svg>
+                                <span class="grow">PID tuning</span>
+                                <svg class="i chev"><use href="#i-chev"/></svg>
+                            </summary>
+                            <form class="drawer-body" id="pidForm" novalidate>
+                                <p class="hint" id="pidSource">The Pi doesn't report live gains, so these start from config.json defaults. Only changed values are sent.</p>
+                                <div class="pid-grid">
+                                    <fieldset class="pid-set">
+                                        <legend>Normal</legend>
+                                        <label class="pid-field"><span>Kp</span><input class="field" type="number" id="pid_proportional" min="0" max="10" step="0.1" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Ki</span><input class="field" type="number" id="pid_integral" min="0" max="5" step="0.01" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Kd</span><input class="field" type="number" id="pid_derivative" min="0" max="100" step="1" inputmode="decimal"></label>
+                                    </fieldset>
+                                    <fieldset class="pid-set">
+                                        <legend>Recovery</legend>
+                                        <label class="pid-field"><span>Kp</span><input class="field" type="number" id="pid_recovery_proportional" min="0" max="10" step="0.1" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Ki</span><input class="field" type="number" id="pid_recovery_integral" min="0" max="5" step="0.01" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Kd</span><input class="field" type="number" id="pid_recovery_derivative" min="0" max="100" step="1" inputmode="decimal"></label>
+                                    </fieldset>
+                                </div>
+                                <p class="hint" id="pidError" hidden></p>
+                                <div class="row">
+                                    <button class="btn primary" id="pidSend" type="submit" disabled>No changes</button>
+                                    <button class="btn" id="pidReset" type="button">Reset</button>
+                                </div>
+                            </form>
+                        </details>
+                    </section>
+                </aside>
             </div>
-        </div>
+        </main>
+
+        <footer class="foot">
+            <span id="hostNote">Silvia PID</span>
+            <span>Grouphead figures are estimates: boiler minus your offset.</span>
+        </footer>
+    </div>
+
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
     <script>
-        class SilviaDashboard {
-            constructor() {
-                this.chartData = {
-                    temperature: [],
-                    output: []
-                };
-                this.currentTemp = 0;
-                this.currentOutput = 0;
-                this.targetTemp = 100;
-                this.mode = 'espresso';
-                this.espressoTemp = 100;
-                this.steamTemp = 140;
-                
-                this.initChart();
-                this.initWebSocket();
-                this.initControls();
-                this.initTheme();
-                this.initApiKey(); // Initialize API key management
-                this.loadCurrentMode(); // Load current mode from server on startup
-                
-                // Initialize PID mode display
-                this.updatePIDMode(undefined);
+        (function () {
+            'use strict';
+
+            // ---------- Constants ----------
+            const WINDOWS = { '5m': 5 * 60e3, '10m': 10 * 60e3, '1h': 60 * 60e3 };
+            const RAIL_MIN = 20;
+            const RAIL_MAX = 160;
+            const SLIDER_MIN = 80;
+            const SLIDER_MAX = 150;
+            const STALE_MS = 30e3;
+            const PRESETS = {
+                espresso: [96, 98, 100, 102, 105],
+                steam: [130, 135, 140, 145]
+            };
+            const PID_PARAMS = [
+                { key: 'proportional', label: 'Kp', max: 10, def: 3.0 },
+                { key: 'integral', label: 'Ki', max: 5, def: 0.05 },
+                { key: 'derivative', label: 'Kd', max: 100, def: 30.0 },
+                { key: 'recovery_proportional', label: 'Recovery Kp', max: 10, def: 4.0 },
+                { key: 'recovery_integral', label: 'Recovery Ki', max: 5, def: 0.08 },
+                { key: 'recovery_derivative', label: 'Recovery Kd', max: 100, def: 35.0 }
+            ];
+            const STATE_META = {
+                ready: { label: 'Ready', desc: 'At or near the setpoint. Pull a shot.' },
+                heating: { label: 'Heating', desc: 'Boiler is climbing toward the setpoint.' },
+                off: { label: 'Off', desc: "Temperature isn't rising, so readings are paused." },
+                offline: { label: 'Pi Offline', desc: 'The relay lost the Raspberry Pi. Showing cached data.' },
+                unknown: { label: 'Unknown', desc: 'Waiting for the machine to report in.' }
+            };
+            const CHART_THEMES = {
+                light: {
+                    bg: '#f7f3ee', ink: '#2b211c', muted: '#7a6c62', axis: '#ddd3c8', grid: '#ece5dd',
+                    boiler: '#a85a24', target: '#3d6585', duty: '#d4552c',
+                    dutyTop: 'rgba(212,85,44,0.24)', dutyBottom: 'rgba(212,85,44,0.02)',
+                    tipBg: '#fffdfa', tipBorder: '#e4dbd1'
+                },
+                dark: {
+                    bg: '#1c1511', ink: '#f1e9de', muted: '#a39588', axis: '#3e332c', grid: '#2e2520',
+                    boiler: '#e8a35c', target: '#8fb4cf', duty: '#f07c4c',
+                    dutyTop: 'rgba(240,124,76,0.28)', dutyBottom: 'rgba(240,124,76,0.02)',
+                    tipBg: '#2a211c', tipBorder: '#3e332c'
+                }
+            };
+
+            // ---------- Helpers ----------
+            const $ = (id) => document.getElementById(id);
+
+            const store = {
+                get(key, fallback) {
+                    try {
+                        const v = localStorage.getItem(key);
+                        return v === null ? fallback : v;
+                    } catch (e) { return fallback; }
+                },
+                set(key, value) { try { localStorage.setItem(key, value); } catch (e) { /* ignore */ } },
+                remove(key) { try { localStorage.removeItem(key); } catch (e) { /* ignore */ } }
+            };
+
+            const session = {
+                get(key) { try { return sessionStorage.getItem(key); } catch (e) { return null; } },
+                set(key, value) { try { sessionStorage.setItem(key, value); } catch (e) { /* ignore */ } },
+                remove(key) { try { sessionStorage.removeItem(key); } catch (e) { /* ignore */ } }
+            };
+
+            function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+
+            function fmtT(n) {
+                if (n === null || n === undefined || !Number.isFinite(Number(n))) return '--';
+                return String(Math.round(Number(n) * 10) / 10);
             }
 
-            initChart() {
-                const chartDom = document.getElementById('chart');
-                this.chart = echarts.init(chartDom);
-
-                const isDark = document.body.classList.contains('dark-mode');
-                
-                const option = {
-                    backgroundColor: 'transparent',
-                    title: {
-                        text: 'Temperature & Output History',
-                        left: 'center',
-                        textStyle: {
-                            color: getComputedStyle(document.documentElement)
-                                .getPropertyValue('--text-primary')
-                        }
-                    },
-                    tooltip: {
-                        trigger: 'axis',
-                        axisPointer: {
-                            type: 'cross'
-                        },
-                        formatter: function (params) {
-                            const time = new Date(params[0].value[0]).toLocaleTimeString();
-                            let result = `<strong>${time}</strong><br/>`;
-                            params.forEach(param => {
-                                result += `${param.marker} ${param.seriesName}: <strong>${param.value[1].toFixed(1)}${param.seriesName.includes('Temperature') ? '°C' : '%'}</strong><br/>`;
-                            });
-                            return result;
-                        }
-                    },
-                    legend: {
-                        data: ['Temperature', 'Heater Output'],
-                        top: 35,
-                        textStyle: {
-                            color: getComputedStyle(document.documentElement)
-                                .getPropertyValue('--text-primary')
-                        }
-                    },
-                    grid: {
-                        left: '3%',
-                        right: '4%',
-                        bottom: '3%',
-                        containLabel: true
-                    },
-                    xAxis: {
-                        type: 'time',
-                        boundaryGap: false,
-                        axisLine: {
-                            lineStyle: {
-                                color: getComputedStyle(document.documentElement)
-                                    .getPropertyValue('--border')
-                            }
-                        },
-                        axisLabel: {
-                            color: getComputedStyle(document.documentElement)
-                                .getPropertyValue('--text-secondary')
-                        }
-                    },
-                    yAxis: [
-                        {
-                            type: 'value',
-                            name: 'Temperature (°C)',
-                            min: 0,
-                            max: 160,
-            position: 'left',
-                            axisLine: {
-                                lineStyle: {
-                                    color: '#e74c3c'
-                                }
-                            },
-                            axisLabel: {
-                                formatter: '{value}°C',
-                                color: getComputedStyle(document.documentElement)
-                                    .getPropertyValue('--text-secondary')
-                            },
-                            splitLine: {
-                                lineStyle: {
-                                    color: getComputedStyle(document.documentElement)
-                                        .getPropertyValue('--border')
-                                }
-                            }
-                        },
-                        {
-                            type: 'value',
-                            name: 'Output (%)',
-              min: 0,
-                            max: 100,
-                            position: 'right',
-                            axisLine: {
-                                lineStyle: {
-                                    color: '#3498db'
-                                }
-                            },
-                            axisLabel: {
-                                formatter: '{value}%',
-                                color: getComputedStyle(document.documentElement)
-                                    .getPropertyValue('--text-secondary')
-                            },
-                            splitLine: {
-                                show: false
-                            }
-                        }
-                    ],
-                    series: [
-                        {
-                            name: 'Temperature',
-                            type: 'line',
-                            smooth: true,
-                            yAxisIndex: 0,
-                            data: [],
-                            itemStyle: {
-                                color: '#e74c3c'
-                            },
-                            lineStyle: {
-                                width: 3
-                            },
-                            areaStyle: {
-                                color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-                                    { offset: 0, color: 'rgba(231, 76, 60, 0.3)' },
-                                    { offset: 1, color: 'rgba(231, 76, 60, 0.0)' }
-                                ])
-                            }
-                        },
-                        {
-                            name: 'Heater Output',
-                            type: 'line',
-                            smooth: true,
-                            yAxisIndex: 1,
-                            data: [],
-                            itemStyle: {
-                                color: '#3498db'
-                            },
-                            lineStyle: {
-                                width: 2,
-                                type: 'dashed'
-                            }
-                        }
-                    ]
-                };
-
-                this.chart.setOption(option);
-                
-                // Responsive resize
-                window.addEventListener('resize', () => {
-                    this.chart.resize();
-                });
+            function fmtClock(sec) {
+                const s = Math.max(0, Math.round(sec));
+                return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
             }
 
-            initWebSocket() {
-                // Socket.IO v4.x - use io() instead of io.connect()
-                // Use secure connection if page is loaded via HTTPS
-                const isSecure = window.location.protocol === 'https:';
-                this.socket = io({
-                    secure: isSecure,
-                    reconnection: true,
-                    reconnectionDelay: 1000,
-                    reconnectionDelayMax: 5000,
-                    reconnectionAttempts: Infinity
-                });
-                
-                this.socket.on('connect', () => {
-                    console.log('Connected to server');
-                    this.updateStatus(true);
-                });
+            function fmtDuration(sec) {
+                const s = Math.round(sec);
+                if (s < 60) return s + ' s';
+                const m = Math.floor(s / 60);
+                const r = s % 60;
+                return r ? m + ' min ' + r + ' s' : m + ' min';
+            }
 
-                this.socket.on('disconnect', (reason) => {
-                    console.log('Disconnected from server:', reason);
-                    this.updateStatus(false);
-                });
+            function fmtTime(ts, withSeconds) {
+                const d = new Date(ts);
+                if (Number.isNaN(d.getTime())) return '–';
+                return d.toLocaleTimeString([], withSeconds
+                    ? { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+                    : { hour: '2-digit', minute: '2-digit' });
+            }
 
-                // Receive full history on initial connection
-                this.socket.on('temp_history', (data) => {
-                    console.log(`Received ${data.length} historical records`);
-                    this.chartData.temperature = [];
-                    this.chartData.output = [];
-                    
-                    data.forEach(record => {
-                        this.chartData.temperature.push([record.timestamp, record.temperature]);
-                        this.chartData.output.push([record.timestamp, record.output]);
-                    });
-                    
-                    this.updateChart();
-                    
-                    // Update current values with latest data
-                    if (data.length > 0) {
-                        const latest = data[data.length - 1];
-                        // pid_mode might not exist in old records, use undefined if missing
-                        this.updateCurrentValues(latest.temperature, latest.output, latest.pid_mode || undefined);
-                    }
-                });
+            function fmtAgo(ts) {
+                const t = typeof ts === 'number' ? ts : new Date(ts).getTime();
+                if (!Number.isFinite(t)) return 'unknown';
+                const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+                if (s < 10) return 'just now';
+                if (s < 60) return s + ' s ago';
+                if (s < 3600) return Math.round(s / 60) + ' min ago';
+                if (s < 86400) return Math.round(s / 3600) + ' h ago';
+                return new Date(t).toLocaleDateString();
+            }
 
-                    // Receive incremental updates
-                    this.socket.on('temp_update', (newData) => {
-                        let latestRecord = null;
-                        newData.forEach(record => {
-                            this.chartData.temperature.push([record.timestamp, record.temperature]);
-                            this.chartData.output.push([record.timestamp, record.output]);
-                            latestRecord = record; // Keep track of latest record
-                        });
-                        
-                        // Update current values with latest record (includes pid_mode)
-                        if (latestRecord) {
-                            // pid_mode might not exist in old records, use undefined if missing
-                            this.updateCurrentValues(latestRecord.temperature, latestRecord.output, latestRecord.pid_mode || undefined);
-                        }
-                    
-                    // Keep last 600 points (10 minutes at 1 sec intervals)
-                    if (this.chartData.temperature.length > 600) {
-                        this.chartData.temperature = this.chartData.temperature.slice(-600);
-                        this.chartData.output = this.chartData.output.slice(-600);
-                    }
-                    
-                    this.updateChart();
-                    this.updateLastUpdateTime();
-                });
+            function lowerBound(points, t) {
+                let lo = 0;
+                let hi = points.length;
+                while (lo < hi) {
+                    const mid = (lo + hi) >> 1;
+                    if (points[mid].t < t) lo = mid + 1; else hi = mid;
+                }
+                return lo;
+            }
 
-                this.socket.on('connect_error', (error) => {
-                    console.error('Connection error:', error);
-                    this.updateStatus(false);
-                });
+            function railPos(v) { return clamp((v - RAIL_MIN) / (RAIL_MAX - RAIL_MIN) * 100, 0, 100); }
 
-                    // Listen for mode changes (e.g., steam timeout)
-                    this.socket.on('mode_change', (data) => {
-                        console.log('Mode changed:', data);
-                        if (data.mode === 'espresso' && data.reason === 'steam_timeout') {
-                            this.setMode('espresso', 100);
-                            this.showNotification('Steam timeout - switched to espresso mode');
-                        }
-                    });
+            function safeJSON(text, fallback) {
+                try { const v = JSON.parse(text); return v && typeof v === 'object' ? v : fallback; } catch (e) { return fallback; }
+            }
 
-                    // Listen for machine state updates
-                    this.socket.on('machine_state', (data) => {
-                        console.log('Machine state update:', data);
-                        if (data.machine_state) {
-                            this.updateMachineState(data.machine_state, data.machine_state_updated);
-                        }
-                    });
+            function normalizeRecord(r) {
+                if (!r || typeof r !== 'object') return null;
+                const t = typeof r.timestamp === 'number' ? r.timestamp : new Date(r.timestamp).getTime();
+                const temp = Number(r.temperature);
+                const out = Number(r.output);
+                if (!Number.isFinite(t) || !Number.isFinite(temp)) return null;
+                return { t: t, temp: temp, out: Number.isFinite(out) ? out : 0, pid: r.pid_mode || null };
+            }
+
+            // ---------- Dashboard ----------
+            class SilviaDashboard {
+                constructor() {
+                    this.points = [];
+                    // pid-process.js stores `output` as a percentage already. If raw PWM
+                    // values (0-255) ever show up, switch to output / 255 * 100.
+                    this.outputScale = 100;
+                    this.temp = null;
+                    this.rawOut = null;
+                    this.pidMode = null;
+                    this.lastReadingAt = null;
+
+                    this.mode = null;
+                    this.target = null;
+                    this.espressoTemp = 100;
+                    this.steamTemp = 140;
+                    this.steamEndsAt = null;
+                    this.steamTotal = null;
+                    this.steamTimer = null;
+
+                    this.machineState = 'unknown';
+                    this.machineStateUpdated = null;
+
+                    this.isRelay = false;
+                    this.piConnected = null;
+                    this.lastSeenAt = null;
+                    this.remoteWritesDisabled = false;
+                    this.access = 'pending';
+
+                    this.draft = 100;
+                    this.draftDirty = false;
+                    this.busy = false;
+                    this.renderQueued = false;
+                    this.modeReloadTimer = null;
+
+                    const savedWindow = store.get('chart_window', '10m');
+                    this.windowKey = WINDOWS[savedWindow] ? savedWindow : '10m';
+                    const savedOffset = parseFloat(store.get('grouphead_offset', '10'));
+                    this.offset = Number.isFinite(savedOffset) ? clamp(savedOffset, 0, 30) : 10;
+
+                    this.initTheme();
+                    this.initChart();
+                    this.initRail();
+                    this.initOffset();
+                    this.initWindowToggle();
+                    this.initControls();
+                    this.initApiKey();
+                    this.initPidDrawer();
+                    this.initSocket();
+                    this.detectAccess();
+                    this.loadCurrentMode();
+
+                    this.renderTelemetry();
+                    this.renderState();
+                    this.renderMode();
+                    this.renderTarget();
+                    $('hostNote').textContent = 'Silvia PID · ' + window.location.host;
+                    setInterval(() => this.refreshAges(), 5000);
                 }
 
-            async loadCurrentMode() {
-                try {
-                    const response = await fetch('/api/mode', this.getFetchOptions());
-                    const data = await response.json();
-                    
-                    if (data.mode && data.target_temperature) {
-                        // Store saved temperatures for each mode
-                        this.espressoTemp = data.espresso_temperature || 100;
-                        this.steamTemp = data.steam_temperature || 140;
-                        
-                        // Update mode button labels with saved temperatures
-                        document.getElementById('espressoBtn').innerHTML = `<span>☕</span> Espresso (${this.espressoTemp}°C)`;
-                        document.getElementById('steamBtn').innerHTML = `<span>🫖</span> Steam (${this.steamTemp}°C)`;
-                        
-                        // Restore the actual mode and temperature from server
-                        this.mode = data.mode;
-                        this.targetTemp = data.target_temperature;
-                        
-                        // Update UI to match server state
-                        this.setMode(data.mode, data.target_temperature);
-                        
-                        // If in steam mode and timer is active, start the countdown
-                        if (data.mode === 'steam' && data.steam_time_remaining) {
-                            this.startSteamTimer(data.steam_time_remaining);
+                // ----- Theme -----
+                initTheme() {
+                    const btn = $('themeToggle');
+                    const apply = (theme, persist) => {
+                        document.documentElement.setAttribute('data-theme', theme);
+                        if (persist) store.set('theme', theme);
+                        btn.setAttribute('aria-label', theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+                        $('themeColor').setAttribute('content', CHART_THEMES[theme].bg);
+                        if (this.chart) {
+                            this.chart.setOption(this.buildChartOption(), true);
+                            this.renderChart();
                         }
-                        
-                        console.log(`Restored mode: ${data.mode} at ${data.target_temperature}°C`);
-                    }
-                } catch (err) {
-                    console.error('Error loading current mode:', err);
-                    // Continue with default espresso mode if fetch fails
-                }
-            }
-
-            updateMachineState(state, updatedTime) {
-                const stateElement = document.getElementById('machineState');
-                const descElement = document.getElementById('machineStateDesc');
-                
-                if (!stateElement || !descElement) return;
-                
-                // Capitalize first letter
-                const displayState = state ? state.charAt(0).toUpperCase() + state.slice(1) : 'Unknown';
-                stateElement.textContent = displayState;
-                
-                // Set color based on state
-                const stateColors = {
-                    'off': 'var(--text-secondary)',
-                    'heating': 'var(--warning)',
-                    'ready': 'var(--success)',
-                    'unknown': 'var(--text-secondary)'
-                };
-                stateElement.style.color = stateColors[state] || stateColors['unknown'];
-                
-                // Update description
-                const descriptions = {
-                    'off': 'Machine is off (temperature not rising) - data not being recorded',
-                    'heating': 'Machine is heating up (temperature rising)',
-                    'ready': 'Machine is ready (at or near target temperature)',
-                    'unknown': 'Machine state unknown'
-                };
-                descElement.textContent = descriptions[state] || descriptions['unknown'];
-                
-                // Show update time if available
-                if (updatedTime) {
-                    const updateDate = new Date(updatedTime);
-                    const timeStr = updateDate.toLocaleTimeString();
-                    descElement.textContent += ` (updated: ${timeStr})`;
-                }
-            }
-
-
-            updateChart() {
-                this.chart.setOption({
-                    series: [
-                        { data: this.chartData.temperature },
-                        { data: this.chartData.output }
-                    ]
-                });
-            }
-
-                updateCurrentValues(temp, output, pidMode) {
-                    this.currentTemp = temp;
-                    this.currentOutput = output;
-                    
-                    document.getElementById('currentTemp').textContent = temp.toFixed(1) + '°C';
-                    document.getElementById('outputPercent').textContent = output.toFixed(0) + '%';
-                    
-                    // Update PID mode if provided
-                    if (pidMode !== undefined) {
-                        this.updatePIDMode(pidMode);
+                    };
+                    apply(this.theme(), false);
+                    btn.addEventListener('click', () => apply(this.theme() === 'dark' ? 'light' : 'dark', true));
+                    if (window.matchMedia) {
+                        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+                        const follow = (e) => {
+                            const saved = store.get('theme', null);
+                            if (saved !== 'dark' && saved !== 'light') apply(e.matches ? 'dark' : 'light', false);
+                        };
+                        if (mq.addEventListener) mq.addEventListener('change', follow);
                     }
                 }
 
-                updatePIDMode(mode) {
-                    const modeElement = document.getElementById('pidMode');
-                    const descElement = document.getElementById('pidModeDesc');
-                    
-                    if (!modeElement || !descElement) return;
-                    
-                    // Handle missing or undefined mode
-                    if (!mode || mode === 'undefined' || mode === 'null') {
-                        modeElement.textContent = '--';
-                        modeElement.style.color = 'var(--text-secondary)';
-                        descElement.textContent = 'Waiting for data...';
+                theme() {
+                    return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+                }
+
+                palette() { return CHART_THEMES[this.theme()]; }
+
+                // ----- Chart -----
+                initChart() {
+                    const el = $('chart');
+                    if (typeof echarts === 'undefined') {
+                        $('chartEmpty').innerHTML = '<div><strong>Chart unavailable</strong>The charting library failed to load. Live numbers above still update.</div>';
                         return;
                     }
-                    
-                    // Capitalize first letter
-                    const displayMode = mode.charAt(0).toUpperCase() + mode.slice(1);
-                    modeElement.textContent = displayMode;
-                    
-                    // Set color based on mode
-                    const modeColors = {
-                        'normal': 'var(--accent)',
-                        'recovery': 'var(--warning)',
-                        'unknown': 'var(--text-secondary)'
-                    };
-                    modeElement.style.color = modeColors[mode] || modeColors['unknown'];
-                    
-                    // Update description
-                    const descriptions = {
-                        'normal': 'Normal PID operation (maintaining temperature)',
-                        'recovery': 'Recovery mode (faster heating after cold water refill)',
-                        'unknown': 'PID mode unknown'
-                    };
-                    descElement.textContent = descriptions[mode] || descriptions['unknown'];
-                }
-
-            updateStatus(connected) {
-                const dot = document.getElementById('statusDot');
-                const text = document.getElementById('statusText');
-                
-                if (connected) {
-                    dot.classList.remove('disconnected');
-                    text.textContent = 'Connected';
-                } else {
-                    dot.classList.add('disconnected');
-                    text.textContent = 'Disconnected';
-                }
-            }
-
-            updateLastUpdateTime() {
-                const now = new Date().toLocaleTimeString();
-                document.getElementById('lastUpdate').textContent = now;
-            }
-
-            initControls() {
-                const espressoBtn = document.getElementById('espressoBtn');
-                const steamBtn = document.getElementById('steamBtn');
-                const tempSlider = document.getElementById('tempSlider');
-                const tempInput = document.getElementById('tempInput');
-                const tempDisplay = document.getElementById('tempDisplay');
-                const applyBtn = document.getElementById('applyBtn');
-
-                // Mode buttons
-                espressoBtn.addEventListener('click', () => {
-                    this.setModeAPI('espresso');
-                });
-
-                steamBtn.addEventListener('click', () => {
-                    this.setModeAPI('steam');
-                });
-
-                // Temperature slider and input sync
-                tempSlider.addEventListener('input', (e) => {
-                    const value = e.target.value;
-                    tempInput.value = value;
-                    tempDisplay.textContent = value;
-                });
-
-                tempInput.addEventListener('input', (e) => {
-                    const value = Math.min(150, Math.max(80, e.target.value));
-                    tempSlider.value = value;
-                    tempDisplay.textContent = value;
-                });
-
-                // Apply button
-                applyBtn.addEventListener('click', () => {
-                    const newTemp = parseInt(tempInput.value);
-                    this.applyTemperature(newTemp);
-                });
-            }
-
-            setMode(mode, temp) {
-                this.mode = mode;
-                
-                // Update button states
-                document.getElementById('espressoBtn').classList.toggle('active', mode === 'espresso');
-                document.getElementById('steamBtn').classList.toggle('active', mode === 'steam');
-                
-                // Update temperature controls
-                document.getElementById('tempSlider').value = temp;
-                document.getElementById('tempInput').value = temp;
-                document.getElementById('tempDisplay').textContent = temp;
-                document.getElementById('targetTemp').textContent = temp + '°C';
-                this.targetTemp = temp;
-            }
-
-            async setModeAPI(mode) {
-                try {
-                    const response = await fetch(`/api/mode/${mode}`, this.getFetchOptions());
-                    
-                    // Handle 403 (authentication required)
-                    if (response.status === 403) {
-                        const errorData = await response.json();
-                        this.showNotification(errorData.message || 'API key required', 'error');
-                        document.getElementById('apiKeyStatus').textContent = 'API key required or invalid';
-                        document.getElementById('apiKeyStatus').className = 'api-key-status error';
-                        return;
+                    this.chart = echarts.init(el, null, { renderer: 'canvas' });
+                    this.chart.setOption(this.buildChartOption(), true);
+                    if (window.ResizeObserver) {
+                        new ResizeObserver(() => this.chart && this.chart.resize()).observe(el);
+                    } else {
+                        window.addEventListener('resize', () => this.chart && this.chart.resize());
                     }
-                    
-                    const data = await response.json();
-                    if (data.success) {
-                        const temp = data.temperature;
-                        this.setMode(mode, temp);
-                        
-                        // Update saved temperature for this mode
-                        if (mode === 'espresso') {
-                            this.espressoTemp = temp;
-                            document.getElementById('espressoBtn').innerHTML = `<span>☕</span> Espresso (${temp}°C)`;
-                        } else if (mode === 'steam') {
-                            this.steamTemp = temp;
-                            document.getElementById('steamBtn').innerHTML = `<span>🫖</span> Steam (${temp}°C)`;
-                        }
-                        
-                        if (mode === 'steam' && data.timeout_seconds) {
-                            this.showNotification(`Steam mode activated (${data.timeout_seconds}s timeout)`);
-                            this.startSteamTimer(data.timeout_seconds);
+                }
+
+                buildChartOption() {
+                    const c = this.palette();
+                    const font = getComputedStyle(document.body).fontFamily;
+                    return {
+                        backgroundColor: 'transparent',
+                        animation: false,
+                        textStyle: { fontFamily: font },
+                        grid: { left: 6, right: 6, top: 18, bottom: 6, containLabel: true },
+                        tooltip: {
+                            trigger: 'axis',
+                            backgroundColor: c.tipBg,
+                            borderColor: c.tipBorder,
+                            borderWidth: 1,
+                            padding: [8, 12],
+                            textStyle: { color: c.ink, fontSize: 12, fontFamily: font },
+                            extraCssText: 'border-radius:10px;box-shadow:0 10px 28px -14px rgba(0,0,0,.4);',
+                            axisPointer: { type: 'line', lineStyle: { color: c.muted, type: 'dashed', width: 1 } },
+                            formatter: (params) => this.tooltipHtml(params)
+                        },
+                        xAxis: {
+                            type: 'time',
+                            axisLine: { lineStyle: { color: c.axis } },
+                            axisTick: { show: false },
+                            splitLine: { show: false },
+                            axisLabel: {
+                                color: c.muted,
+                                hideOverlap: true,
+                                formatter: { hour: '{HH}:{mm}', minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', millisecond: '{HH}:{mm}:{ss}' }
+                            }
+                        },
+                        yAxis: [
+                            {
+                                type: 'value',
+                                position: 'left',
+                                axisLine: { show: false },
+                                axisTick: { show: false },
+                                axisLabel: { color: c.muted, formatter: '{value}°' },
+                                splitLine: { lineStyle: { color: c.grid } }
+                            },
+                            {
+                                type: 'value',
+                                position: 'right',
+                                min: 0,
+                                max: 100,
+                                interval: 25,
+                                axisLine: { show: false },
+                                axisTick: { show: false },
+                                axisLabel: { color: c.muted, formatter: '{value}%' },
+                                splitLine: { show: false }
+                            }
+                        ],
+                        series: [
+                            {
+                                name: 'Heater',
+                                type: 'line',
+                                yAxisIndex: 1,
+                                showSymbol: false,
+                                sampling: 'lttb',
+                                z: 1,
+                                lineStyle: { width: 1, color: c.duty, opacity: 0.75 },
+                                itemStyle: { color: c.duty },
+                                areaStyle: {
+                                    color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                                        { offset: 0, color: c.dutyTop },
+                                        { offset: 1, color: c.dutyBottom }
+                                    ])
+                                },
+                                emphasis: { disabled: true },
+                                data: []
+                            },
+                            {
+                                name: 'Boiler',
+                                type: 'line',
+                                yAxisIndex: 0,
+                                showSymbol: false,
+                                sampling: 'lttb',
+                                smooth: 0.15,
+                                z: 3,
+                                lineStyle: { width: 2.25, color: c.boiler },
+                                itemStyle: { color: c.boiler },
+                                emphasis: { disabled: true },
+                                data: [],
+                                markLine: {
+                                    silent: true,
+                                    symbol: 'none',
+                                    animation: false,
+                                    lineStyle: { color: c.target, type: [6, 5], width: 1.5 },
+                                    label: {
+                                        position: 'insideEndTop',
+                                        color: c.target,
+                                        fontWeight: 600,
+                                        formatter: (p) => 'Set ' + fmtT(p.value) + '°'
+                                    },
+                                    data: []
+                                }
+                            }
+                        ]
+                    };
+                }
+
+                tooltipHtml(params) {
+                    if (!params || !params.length) return '';
+                    const row = (marker, label, value) =>
+                        '<div style="display:flex;gap:14px;align-items:center;font-variant-numeric:tabular-nums">' +
+                        marker + '<span style="flex:1">' + label + '</span><b>' + value + '</b></div>';
+                    let html = '<div style="font-weight:650;margin-bottom:4px">' + fmtTime(params[0].value[0], true) + '</div>';
+                    let boiler = null;
+                    params.slice().reverse().forEach((p) => {
+                        const v = p.value && p.value[1];
+                        if (v === null || v === undefined) return;
+                        if (p.seriesName === 'Boiler') {
+                            boiler = v;
+                            html += row(p.marker, 'Boiler', v.toFixed(1) + ' °C');
                         } else {
-                            this.showNotification(`Switched to ${mode} mode`);
+                            html += row(p.marker, 'Heater', Math.round(v) + '%');
+                        }
+                    });
+                    if (boiler !== null) {
+                        html += '<div style="opacity:.7;margin-top:2px;font-variant-numeric:tabular-nums">Grouphead ≈ ' + (boiler - this.offset).toFixed(1) + ' °C</div>';
+                    }
+                    return html;
+                }
+
+                scheduleRender() {
+                    if (this.renderQueued) return;
+                    this.renderQueued = true;
+                    const run = () => { this.renderQueued = false; this.renderChart(); };
+                    if (document.hidden) setTimeout(run, 250); else requestAnimationFrame(run);
+                }
+
+                renderChart() {
+                    const pts = this.points;
+                    const span = WINDOWS[this.windowKey];
+                    const end = pts.length ? pts[pts.length - 1].t : Date.now();
+                    const start = end - span;
+                    const i0 = lowerBound(pts, start);
+                    const temp = [];
+                    const duty = [];
+                    let lo = Infinity;
+                    let hi = -Infinity;
+                    for (let i = i0; i < pts.length; i++) {
+                        const p = pts[i];
+                        temp.push([p.t, p.temp]);
+                        duty.push([p.t, this.duty(p.out)]);
+                        if (p.temp < lo) lo = p.temp;
+                        if (p.temp > hi) hi = p.temp;
+                    }
+
+                    $('chartEmpty').hidden = temp.length > 0;
+                    $('pointCount').textContent = temp.length
+                        ? temp.length + ' reading' + (temp.length === 1 ? '' : 's') + ' in view'
+                        : '';
+
+                    if (!this.chart) return;
+
+                    const hasTarget = this.target !== null && this.target > 0;
+                    if (hasTarget && temp.length) {
+                        lo = Math.min(lo, this.target);
+                        hi = Math.max(hi, this.target);
+                    }
+                    let yMin = 20;
+                    let yMax = 160;
+                    if (lo !== Infinity) {
+                        yMin = Math.floor((lo - 3) / 5) * 5;
+                        yMax = Math.ceil((hi + 3) / 5) * 5;
+                        if (yMax - yMin < 20) {
+                            const mid = (yMax + yMin) / 2;
+                            yMin = Math.floor((mid - 10) / 5) * 5;
+                            yMax = yMin + 20;
+                        }
+                    }
+
+                    this.chart.setOption({
+                        xAxis: { min: start, max: end },
+                        yAxis: [{ min: yMin, max: yMax }, {}],
+                        series: [
+                            { data: duty },
+                            { data: temp, markLine: { data: hasTarget ? [{ yAxis: this.target }] : [] } }
+                        ]
+                    });
+                }
+
+                initWindowToggle() {
+                    const seg = $('windowSeg');
+                    const sync = () => {
+                        seg.querySelectorAll('button').forEach((b) => {
+                            b.setAttribute('aria-pressed', String(b.dataset.window === this.windowKey));
+                        });
+                    };
+                    sync();
+                    seg.addEventListener('click', (e) => {
+                        const btn = e.target.closest('button[data-window]');
+                        if (!btn || !WINDOWS[btn.dataset.window]) return;
+                        this.windowKey = btn.dataset.window;
+                        store.set('chart_window', this.windowKey);
+                        sync();
+                        this.renderChart();
+                    });
+                }
+
+                // ----- Data -----
+                duty(raw) {
+                    if (raw === null || raw === undefined || !Number.isFinite(raw)) return 0;
+                    const pct = this.outputScale === 255 ? raw / 255 * 100 : raw;
+                    return clamp(pct, 0, 100);
+                }
+
+                detectScale(points) {
+                    if (this.outputScale === 100 && points.some((p) => p.out > 100.5)) {
+                        this.outputScale = 255;
+                    }
+                }
+
+                ingestHistory(data) {
+                    if (!Array.isArray(data)) return;
+                    const pts = data.map(normalizeRecord).filter(Boolean).sort((a, b) => a.t - b.t);
+                    this.detectScale(pts);
+                    this.points = pts;
+                    this.prune();
+                    if (pts.length) this.applyReading(pts[pts.length - 1]);
+                    this.scheduleRender();
+                    this.refreshAges();
+                }
+
+                ingestUpdate(data) {
+                    if (!Array.isArray(data) || !data.length) return;
+                    const pts = data.map(normalizeRecord).filter(Boolean);
+                    if (!pts.length) return;
+                    this.detectScale(pts);
+                    const lastT = this.points.length ? this.points[this.points.length - 1].t : -Infinity;
+                    let unsorted = false;
+                    pts.forEach((p) => {
+                        if (p.t < lastT) unsorted = true;
+                        this.points.push(p);
+                    });
+                    if (unsorted) this.points.sort((a, b) => a.t - b.t);
+                    this.prune();
+                    this.applyReading(this.points[this.points.length - 1]);
+                    this.scheduleRender();
+                    this.refreshAges();
+                }
+
+                prune() {
+                    const pts = this.points;
+                    if (!pts.length) return;
+                    const cutoff = pts[pts.length - 1].t - WINDOWS['1h'] - 60e3;
+                    const i = lowerBound(pts, cutoff);
+                    if (i > 0) pts.splice(0, i);
+                    if (pts.length > 8000) pts.splice(0, pts.length - 8000);
+                }
+
+                applyReading(p) {
+                    if (!p) return;
+                    this.temp = p.temp;
+                    this.rawOut = p.out;
+                    if (p.pid) this.pidMode = p.pid;
+                    this.lastReadingAt = p.t;
+                    this.renderTelemetry();
+                }
+
+                // ----- Telemetry rendering -----
+                initRail() {
+                    const scale = $('railScale');
+                    for (let v = RAIL_MIN; v <= RAIL_MAX; v += 20) {
+                        const s = document.createElement('span');
+                        s.style.left = railPos(v) + '%';
+                        s.textContent = v + '°';
+                        scale.appendChild(s);
+                    }
+                }
+
+                renderTelemetry() {
+                    const has = this.temp !== null;
+                    $('boilerTemp').textContent = has ? this.temp.toFixed(1) : '--.-';
+                    $('groupTemp').textContent = has ? (this.temp - this.offset).toFixed(1) : '--.-';
+
+                    const d = has ? this.duty(this.rawOut) : null;
+                    $('dutyValue').textContent = d === null ? '--' : String(Math.round(d));
+                    $('dutyFill').style.transform = 'scaleX(' + ((d || 0) / 100) + ')';
+                    $('dutyMeter').setAttribute('aria-valuenow', String(Math.round(d || 0)));
+
+                    const pid = $('pidBadge');
+                    if (this.pidMode === 'normal' || this.pidMode === 'recovery') {
+                        pid.dataset.pid = this.pidMode;
+                        pid.textContent = this.pidMode === 'recovery' ? 'PID recovery' : 'PID normal';
+                        pid.title = this.pidMode === 'recovery'
+                            ? 'Recovery gains: faster heating after a cold-water refill'
+                            : 'Normal gains: holding temperature';
+                    } else {
+                        delete pid.dataset.pid;
+                        pid.textContent = 'PID –';
+                        pid.title = 'PID gain set in use';
+                    }
+
+                    this.renderRail();
+                }
+
+                renderRail() {
+                    const has = this.temp !== null;
+                    const boiler = $('railBoiler');
+                    const group = $('railGroup');
+                    boiler.hidden = !has;
+                    group.hidden = !has;
+                    $('railFill').style.width = has ? railPos(this.temp) + '%' : '0';
+                    if (has) {
+                        boiler.style.left = railPos(this.temp) + '%';
+                        group.style.left = railPos(this.temp - this.offset) + '%';
+                        $('railBoilerLabel').textContent = this.temp.toFixed(1) + '°';
+                    }
+                    const hasTarget = this.target !== null && this.target > 0;
+                    $('railTarget').hidden = !hasTarget;
+                    $('railBand').hidden = !hasTarget;
+                    if (hasTarget) {
+                        $('railTarget').style.left = railPos(this.target) + '%';
+                        const a = railPos(this.target - 2);
+                        const b = railPos(this.target + 2);
+                        $('railBand').style.left = a + '%';
+                        $('railBand').style.width = (b - a) + '%';
+                    }
+                }
+
+                renderTarget() {
+                    const t = this.target;
+                    const el = $('targetTemp');
+                    const unit = $('targetUnit');
+                    if (t === null) {
+                        el.textContent = '--';
+                        unit.hidden = false;
+                    } else if (t <= 0) {
+                        el.textContent = 'Off';
+                        unit.hidden = true;
+                    } else {
+                        el.textContent = fmtT(t);
+                        unit.hidden = false;
+                    }
+                    this.renderRail();
+                }
+
+                renderState() {
+                    const s = STATE_META[this.machineState] ? this.machineState : 'unknown';
+                    $('statePill').dataset.state = s;
+                    $('stateText').textContent = STATE_META[s].label;
+                    let desc = STATE_META[s].desc;
+                    if (s === 'offline') {
+                        const seen = this.lastSeenAt || this.machineStateUpdated;
+                        if (seen) desc += ' Last heard ' + fmtAgo(seen) + '.';
+                    }
+                    $('stateDesc').textContent = desc;
+                }
+
+                refreshAges() {
+                    const age = $('readingAge');
+                    const tele = $('telemetry');
+                    if (this.lastReadingAt === null) {
+                        age.textContent = 'Waiting for the first reading';
+                        age.classList.remove('warn');
+                        tele.classList.remove('stale');
+                        $('lastUpdate').textContent = 'Last reading: none yet';
+                    } else {
+                        const stale = Date.now() - this.lastReadingAt > STALE_MS;
+                        tele.classList.toggle('stale', stale);
+                        age.classList.toggle('warn', stale);
+                        age.textContent = stale
+                            ? 'Last reading ' + fmtAgo(this.lastReadingAt)
+                            : 'Live · updated ' + fmtAgo(this.lastReadingAt);
+                        $('lastUpdate').textContent = 'Last reading: ' + fmtTime(this.lastReadingAt, true);
+                    }
+                    if (this.machineState === 'offline') this.renderState();
+                    this.renderRelayFacts();
+                }
+
+                // ----- Socket.IO -----
+                initSocket() {
+                    if (typeof io !== 'function') {
+                        this.setConn('error');
+                        this.toast('The live feed script failed to load. Reload the page to retry.', 'error');
+                        return;
+                    }
+                    this.socket = io({
+                        secure: window.location.protocol === 'https:',
+                        reconnection: true,
+                        reconnectionDelay: 1000,
+                        reconnectionDelayMax: 5000,
+                        reconnectionAttempts: Infinity
+                    });
+                    this.socket.on('connect', () => this.setConn('live'));
+                    this.socket.on('disconnect', () => this.setConn('down'));
+                    this.socket.on('connect_error', (err) => {
+                        console.warn('Socket connection error:', err && err.message);
+                        this.setConn('down');
+                    });
+                    this.socket.on('temp_history', (data) => this.ingestHistory(data));
+                    this.socket.on('temp_update', (data) => this.ingestUpdate(data));
+                    this.socket.on('mode_change', (data) => this.onModeChange(data));
+                    this.socket.on('machine_state', (data) => this.onMachineState(data));
+                }
+
+                setConn(state) {
+                    const chip = $('connChip');
+                    const labels = { live: 'Live', down: 'Reconnecting…', connecting: 'Connecting…', error: 'Feed offline' };
+                    chip.dataset.state = state;
+                    $('connText').textContent = labels[state] || state;
+                    chip.title = 'Live feed: ' + (labels[state] || state);
+                }
+
+                onMachineState(data) {
+                    if (!data || !data.machine_state) return;
+                    this.machineState = data.machine_state;
+                    this.machineStateUpdated = data.machine_state_updated || null;
+                    if (data.machine_state === 'offline') {
+                        this.piConnected = false;
+                        if (data.machine_state_updated) this.lastSeenAt = data.machine_state_updated;
+                    } else if (this.isRelay) {
+                        this.piConnected = true;
+                    }
+                    this.renderState();
+                    this.renderRelayFacts();
+                }
+
+                onModeChange(data) {
+                    if (!data || !data.mode) return;
+                    const changed = data.mode !== this.mode;
+                    this.mode = data.mode;
+                    if (data.mode !== 'steam') this.clearSteamTimer();
+                    if (data.reason === 'steam_timeout') {
+                        this.toast('Steam timer finished. Back to espresso.', 'info');
+                    }
+                    this.renderMode();
+                    if (changed || data.reason) this.loadCurrentModeSoon(400);
+                }
+
+                // ----- Mode & setpoint state -----
+                loadCurrentModeSoon(delay) {
+                    clearTimeout(this.modeReloadTimer);
+                    this.modeReloadTimer = setTimeout(() => this.loadCurrentMode(), delay || 400);
+                }
+
+                async loadCurrentMode() {
+                    try {
+                        const res = await fetch('/api/mode', { headers: this.authHeaders(), cache: 'no-store' });
+                        if (!res.ok) throw new Error('HTTP ' + res.status);
+                        const d = await res.json();
+                        const fromRelay = typeof d.pi_connected === 'boolean';
+
+                        if (Number.isFinite(Number(d.espresso_temperature)) && d.espresso_temperature !== null) this.espressoTemp = Number(d.espresso_temperature);
+                        if (Number.isFinite(Number(d.steam_temperature)) && d.steam_temperature !== null) this.steamTemp = Number(d.steam_temperature);
+                        if (d.mode) this.mode = d.mode;
+                        if (d.target_temperature !== null && d.target_temperature !== undefined && Number.isFinite(Number(d.target_temperature))) {
+                            this.target = Number(d.target_temperature);
+                        }
+                        if (fromRelay) {
+                            this.isRelay = true;
+                            this.piConnected = d.pi_connected;
+                            if (d.last_seen_at) this.lastSeenAt = d.last_seen_at;
+                        }
+                        if (d.machine_state && this.machineState === 'unknown') {
+                            this.machineState = d.machine_state;
+                            this.machineStateUpdated = d.machine_state_updated || null;
+                        }
+
+                        // The relay caches /api/mode, so its steam countdown would be stale.
+                        const remaining = Number(d.steam_time_remaining);
+                        if (this.mode === 'steam' && !fromRelay && remaining > 0) {
+                            this.startSteamTimer(remaining, Math.max(remaining, this.steamDuration()));
+                        } else if (this.mode !== 'steam') {
                             this.clearSteamTimer();
                         }
-                    } else {
-                        this.showNotification('Failed to set mode', 'error');
-                    }
-                } catch (err) {
-                    console.error('Error setting mode:', err);
-                    this.showNotification('Error setting mode', 'error');
-                }
-            }
 
-            async applyTemperature(temp) {
-                try {
-                    const response = await fetch(`/api/temp/set/${temp}`, this.getFetchOptions());
-                    
-                    // Handle 403 (authentication required)
-                    if (response.status === 403) {
-                        const errorData = await response.json();
-                        this.showNotification(errorData.message || 'API key required', 'error');
-                        document.getElementById('apiKeyStatus').textContent = 'API key required or invalid';
-                        document.getElementById('apiKeyStatus').className = 'api-key-status error';
-                        return;
+                        if (!this.draftDirty) this.syncDraftToTarget();
+                        this.renderMode();
+                        this.renderTarget();
+                        this.renderState();
+                        this.renderRelayFacts();
+                        this.scheduleRender();
+                    } catch (err) {
+                        console.warn('Could not load /api/mode:', err);
                     }
-                    
-                    const data = await response.json();
-                    if (response.ok && data.success) {
-                        this.targetTemp = temp;
-                        document.getElementById('targetTemp').textContent = temp + '°C';
-                        
-                        // Update saved temperature for current mode and button label
-                        if (this.mode === 'espresso') {
-                            this.espressoTemp = temp;
-                            document.getElementById('espressoBtn').innerHTML = `<span>☕</span> Espresso (${temp}°C)`;
-                        } else if (this.mode === 'steam') {
-                            this.steamTemp = temp;
-                            document.getElementById('steamBtn').innerHTML = `<span>🫖</span> Steam (${temp}°C)`;
-                        }
-                        
-                        this.showNotification(`Target temperature set to ${temp}°C (saved for ${this.mode} mode)`);
-                    } else {
-                        const errorMsg = data.message || data.error || 'Failed to set temperature';
-                        console.error('Failed to set temperature:', errorMsg);
-                        this.showNotification(errorMsg, 'error');
-                    }
-                } catch (err) {
-                    console.error('Error setting temperature:', err);
-                    this.showNotification('Error setting temperature', 'error');
                 }
-            }
 
-            startSteamTimer(seconds) {
-                this.clearSteamTimer();
-                
-                let remaining = seconds;
-                const timerElement = document.getElementById('currentMode');
-                
-                this.steamTimerInterval = setInterval(() => {
-                    remaining--;
-                    if (remaining > 0) {
-                        const minutes = Math.floor(remaining / 60);
-                        const secs = remaining % 60;
-                        timerElement.textContent = `Steam (${minutes}:${secs.toString().padStart(2, '0')})`;
+                startSteamTimer(remaining, total) {
+                    this.clearSteamTimer();
+                    this.steamEndsAt = Date.now() + remaining * 1000;
+                    this.steamTotal = Math.max(total || remaining, remaining);
+                    this.steamTimer = setInterval(() => this.tickSteam(), 1000);
+                    this.tickSteam();
+                }
+
+                tickSteam() {
+                    const left = this.steamLeft();
+                    if (left !== null && left <= 0) {
+                        this.clearSteamTimer();
+                        this.mode = 'espresso';
+                        this.loadCurrentModeSoon(1500);
+                    }
+                    this.renderMode();
+                }
+
+                clearSteamTimer() {
+                    if (this.steamTimer) clearInterval(this.steamTimer);
+                    this.steamTimer = null;
+                    this.steamEndsAt = null;
+                    this.steamTotal = null;
+                }
+
+                steamLeft() {
+                    if (!this.steamEndsAt) return null;
+                    return Math.max(0, Math.round((this.steamEndsAt - Date.now()) / 1000));
+                }
+
+                steamDuration() {
+                    const v = parseInt($('steamDuration').value, 10);
+                    return Number.isFinite(v) ? clamp(v, 10, 600) : 300;
+                }
+
+                renderMode() {
+                    const m = this.mode;
+                    const left = this.steamLeft();
+
+                    document.querySelectorAll('.mode-btn').forEach((b) => {
+                        b.setAttribute('aria-pressed', String(b.dataset.mode === m));
+                    });
+                    $('espressoSub').textContent = fmtT(this.espressoTemp) + ' °C';
+                    $('steamSub').textContent = m === 'steam' && left !== null
+                        ? fmtClock(left) + ' left'
+                        : fmtT(this.steamTemp) + ' °C';
+
+                    const prog = $('steamProgress');
+                    prog.hidden = !(m === 'steam' && left !== null && this.steamTotal);
+                    if (!prog.hidden) {
+                        $('steamProgressFill').style.transform = 'scaleX(' + clamp(left / this.steamTotal, 0, 1) + ')';
+                    }
+
+                    const badge = $('modeBadge');
+                    badge.dataset.mode = m || '';
+                    if (m === 'steam') badge.textContent = left !== null ? 'Steam · ' + fmtClock(left) : 'Steam';
+                    else if (m === 'espresso') badge.textContent = 'Espresso';
+                    else if (m === 'off') badge.textContent = 'Heater off';
+                    else badge.textContent = 'Mode unknown';
+
+                    this.renderPresets();
+                    this.renderSetpointControls();
+                }
+
+                // ----- Controls -----
+                initControls() {
+                    document.querySelectorAll('.mode-btn').forEach((b) => {
+                        b.addEventListener('click', () => this.setModeAPI(b.dataset.mode));
+                    });
+
+                    const steamSel = $('steamDuration');
+                    const savedDuration = store.get('steam_duration', '300');
+                    if (steamSel.querySelector('option[value="' + savedDuration + '"]')) steamSel.value = savedDuration;
+                    else steamSel.value = '300';
+                    steamSel.addEventListener('change', () => store.set('steam_duration', steamSel.value));
+
+                    $('tempSlider').addEventListener('input', (e) => this.setDraft(Number(e.target.value), { user: true }));
+                    $('tempInput').addEventListener('input', (e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v) && v >= SLIDER_MIN && v <= SLIDER_MAX) this.setDraft(v, { user: true, fromInput: true });
+                    });
+                    $('tempInput').addEventListener('change', (e) => {
+                        const v = Number(e.target.value);
+                        this.setDraft(Number.isFinite(v) ? v : this.draft, { user: true });
+                    });
+                    $('tempInput').addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); $('applyBtn').click(); }
+                    });
+                    $('presets').addEventListener('click', (e) => {
+                        const b = e.target.closest('button[data-temp]');
+                        if (b) this.setDraft(Number(b.dataset.temp), { user: true });
+                    });
+                    $('applyBtn').addEventListener('click', () => this.applyTemperature(this.draft));
+
+                    $('unlockBtn').addEventListener('click', () => {
+                        session.set('relay_unlocked', '1');
+                        this.setAccess('control');
+                        this.toast("Controls shown. They'll only work if this relay allows remote writes.", 'info');
+                    });
+                    $('relockBtn').addEventListener('click', () => {
+                        session.remove('relay_unlocked');
+                        this.setAccess('readonly');
+                    });
+                }
+
+                syncDraftToTarget() {
+                    let v = this.target;
+                    if (v === null || v <= 0) v = this.mode === 'steam' ? this.steamTemp : this.espressoTemp;
+                    this.setDraft(v, { user: false });
+                    this.draftDirty = false;
+                }
+
+                setDraft(value, opts) {
+                    const o = opts || {};
+                    const v = clamp(Math.round(Number(value) || this.draft), SLIDER_MIN, SLIDER_MAX);
+                    this.draft = v;
+                    if (o.user) this.draftDirty = true;
+                    $('tempSlider').value = String(v);
+                    if (!o.fromInput) $('tempInput').value = String(v);
+                    $('setpointOut').textContent = fmtT(v);
+                    $('setpointGroup').textContent = fmtT(v - this.offset);
+                    this.renderPresets();
+                    this.renderSetpointControls();
+                }
+
+                renderPresets() {
+                    const wrap = $('presets');
+                    const list = PRESETS[this.mode === 'steam' ? 'steam' : 'espresso'];
+                    const key = list.join(',');
+                    if (wrap.dataset.key !== key) {
+                        wrap.dataset.key = key;
+                        wrap.innerHTML = '';
+                        list.forEach((v) => {
+                            const b = document.createElement('button');
+                            b.type = 'button';
+                            b.className = 'preset';
+                            b.dataset.temp = String(v);
+                            b.textContent = v + '°';
+                            wrap.appendChild(b);
+                        });
+                    }
+                    const off = this.mode === 'off';
+                    wrap.querySelectorAll('button').forEach((b) => {
+                        b.setAttribute('aria-pressed', String(Number(b.dataset.temp) === this.draft));
+                        b.disabled = off;
+                        b.title = '≈ ' + fmtT(Number(b.dataset.temp) - this.offset) + ' °C at the group';
+                    });
+                }
+
+                renderSetpointControls() {
+                    const off = this.mode === 'off';
+                    const apply = $('applyBtn');
+                    const same = this.target !== null && this.target === this.draft;
+                    $('tempSlider').disabled = off;
+                    $('tempInput').disabled = off;
+                    apply.disabled = off || same || this.busy;
+                    apply.textContent = same ? 'Holding ' + fmtT(this.draft) + ' °C' : 'Set ' + fmtT(this.draft) + ' °C';
+                    const hint = $('setpointHint');
+                    if (off) hint.textContent = 'Heater is off. Choose Espresso or Steam to set a temperature.';
+                    else if (this.mode === 'steam') hint.textContent = 'Saved as the steam default.';
+                    else if (this.mode === 'espresso') hint.textContent = 'Saved as the espresso default.';
+                    else hint.textContent = 'Saved as the default for the current mode.';
+                }
+
+                setBusy(mode) {
+                    this.busy = !!mode;
+                    document.querySelectorAll('.mode-btn').forEach((b) => {
+                        b.disabled = !!mode;
+                        if (b.dataset.mode === mode) b.setAttribute('aria-busy', 'true');
+                        else b.removeAttribute('aria-busy');
+                    });
+                    this.renderSetpointControls();
+                }
+
+                async setModeAPI(mode) {
+                    if (this.busy) return;
+                    this.setBusy(mode);
+                    let path = '/api/mode/' + mode;
+                    if (mode === 'steam') path += '/' + this.steamDuration();
+                    const data = await this.write(path);
+                    this.setBusy(null);
+                    if (!data) return;
+
+                    this.mode = data.mode || mode;
+                    if (data.temperature !== undefined && data.temperature !== null) {
+                        this.target = Number(data.temperature);
+                        if (this.mode === 'espresso') this.espressoTemp = this.target;
+                        if (this.mode === 'steam') this.steamTemp = this.target;
+                    }
+                    if (this.mode === 'steam') {
+                        const secs = Number(data.timeout_seconds) || this.steamDuration();
+                        this.startSteamTimer(secs, secs);
+                        this.toast('Steam at ' + fmtT(this.target) + ' °C. Back to espresso in ' + fmtDuration(secs) + '.', 'ok');
                     } else {
                         this.clearSteamTimer();
-                        timerElement.textContent = 'Espresso';
+                        this.toast(this.mode === 'off' ? 'Heater off.' : 'Espresso at ' + fmtT(this.target) + ' °C.', 'ok');
                     }
-                }, 1000);
-            }
-
-            clearSteamTimer() {
-                if (this.steamTimerInterval) {
-                    clearInterval(this.steamTimerInterval);
-                    this.steamTimerInterval = null;
-                }
-            }
-
-            showNotification(message, type = 'success') {
-                const notification = document.createElement('div');
-                notification.className = 'notification';
-                notification.style.background = type === 'success' ? 'var(--success)' : 'var(--warning)';
-                notification.textContent = message;
-                
-                document.body.appendChild(notification);
-                
-                setTimeout(() => {
-                    notification.remove();
-                }, 3000);
-            }
-
-            initTheme() {
-                const themeToggle = document.getElementById('themeToggle');
-                const savedTheme = localStorage.getItem('theme');
-                
-                if (savedTheme === 'dark') {
-                    document.body.classList.add('dark-mode');
-                    themeToggle.textContent = '☀️';
-                }
-                
-                themeToggle.addEventListener('click', () => {
-                    document.body.classList.toggle('dark-mode');
-                    const isDark = document.body.classList.contains('dark-mode');
-                    themeToggle.textContent = isDark ? '☀️' : '🌙';
-                    localStorage.setItem('theme', isDark ? 'dark' : 'light');
-                    
-                    // Reinitialize chart with new theme
-                    this.chart.dispose();
-                    this.initChart();
-                    this.updateChart();
-                });
-            }
-
-            initApiKey() {
-                const apiKeyInput = document.getElementById('apiKeyInput');
-                const apiKeyShow = document.getElementById('apiKeyShow');
-                const apiKeySave = document.getElementById('apiKeySave');
-                const apiKeyStatus = document.getElementById('apiKeyStatus');
-
-                // Load saved API key from localStorage
-                const savedKey = localStorage.getItem('api_key');
-                if (savedKey) {
-                    apiKeyInput.value = savedKey;
-                    apiKeyStatus.textContent = 'API key loaded';
-                    apiKeyStatus.className = 'api-key-status saved';
-                } else {
-                    apiKeyStatus.textContent = 'No API key set. Enter key to enable write operations.';
-                    apiKeyStatus.className = 'api-key-status';
+                    this.syncDraftToTarget();
+                    this.renderMode();
+                    this.renderTarget();
+                    this.scheduleRender();
                 }
 
-                // Show/hide toggle
-                apiKeyShow.addEventListener('change', (e) => {
-                    apiKeyInput.type = e.target.checked ? 'text' : 'password';
-                });
-
-                // Save button
-                apiKeySave.addEventListener('click', () => {
-                    const key = apiKeyInput.value.trim();
-                    if (key) {
-                        localStorage.setItem('api_key', key);
-                        apiKeyStatus.textContent = 'API key saved';
-                        apiKeyStatus.className = 'api-key-status saved';
-                        this.showNotification('API key saved');
+                async applyTemperature(temp) {
+                    if (this.mode === 'off') {
+                        this.toast('Choose Espresso or Steam before changing the setpoint.', 'warn');
+                        return;
+                    }
+                    const btn = $('applyBtn');
+                    btn.setAttribute('aria-busy', 'true');
+                    this.busy = true;
+                    this.renderSetpointControls();
+                    const data = await this.write('/api/temp/set/' + temp);
+                    btn.removeAttribute('aria-busy');
+                    this.busy = false;
+                    if (data) {
+                        const t = Number(data.target_temperature);
+                        this.target = Number.isFinite(t) ? t : temp;
+                        if (this.mode === 'espresso') this.espressoTemp = this.target;
+                        else if (this.mode === 'steam') this.steamTemp = this.target;
+                        this.draftDirty = false;
+                        this.toast('Setpoint ' + fmtT(this.target) + ' °C, saved for ' + (this.mode || 'this') + ' mode.', 'ok');
+                        this.renderMode();
+                        this.renderTarget();
+                        this.scheduleRender();
                     } else {
-                        localStorage.removeItem('api_key');
-                        apiKeyStatus.textContent = 'API key removed';
-                        apiKeyStatus.className = 'api-key-status';
-                        this.showNotification('API key removed', 'error');
+                        this.renderSetpointControls();
                     }
-                });
-            }
-
-            // Get API key from localStorage for use in fetch requests
-            getApiKey() {
-                return localStorage.getItem('api_key') || '';
-            }
-
-            // Helper to add API key to fetch options
-            getFetchOptions(method = 'GET', body = null) {
-                const options = {
-                    method: method,
-                    headers: {}
-                };
-                
-                const apiKey = this.getApiKey();
-                if (apiKey) {
-                    options.headers['X-API-Key'] = apiKey;
                 }
-                
-                if (body) {
-                    options.headers['Content-Type'] = 'application/json';
-                    options.body = JSON.stringify(body);
-                }
-                
-                return options;
-            }
-        }
 
-        // Initialize dashboard when page loads
-        document.addEventListener('DOMContentLoaded', () => {
-            window.dashboard = new SilviaDashboard();
-        });
-</script>
+                // ----- Access (read-only relay vs control) -----
+                async detectAccess() {
+                    let health = null;
+                    try {
+                        const res = await fetch('/health', { cache: 'no-store' });
+                        // The Pi answers 503 with a JSON body when unhealthy, so parse regardless.
+                        health = await res.json().catch(() => null);
+                    } catch (e) {
+                        health = null;
+                    }
+                    if (health && health.relay === true) {
+                        this.isRelay = true;
+                        if (typeof health.pi_connected === 'boolean') this.piConnected = health.pi_connected;
+                        if (health.last_seen_at) this.lastSeenAt = health.last_seen_at;
+                    }
+                    const unlocked = session.get('relay_unlocked') === '1';
+                    this.setAccess(this.isRelay && !unlocked ? 'readonly' : 'control');
+                    if (this.isRelay) {
+                        this.renderRelayFacts();
+                        setInterval(() => this.pollRelayHealth(), 30000);
+                    }
+                }
+
+                async pollRelayHealth() {
+                    try {
+                        const res = await fetch('/health', { cache: 'no-store' });
+                        const h = await res.json();
+                        if (typeof h.pi_connected === 'boolean') this.piConnected = h.pi_connected;
+                        if (h.last_seen_at) this.lastSeenAt = h.last_seen_at;
+                        this.renderRelayFacts();
+                    } catch (e) { /* keep last known */ }
+                }
+
+                setAccess(mode) {
+                    if (mode === 'control' && this.remoteWritesDisabled) mode = 'readonly';
+                    this.access = mode;
+                    document.body.dataset.access = mode;
+                    const readonly = mode === 'readonly';
+                    $('accessPending').hidden = true;
+                    $('readonlyPanel').hidden = !readonly;
+                    $('controlPanel').hidden = readonly;
+                    $('advancedPanel').hidden = readonly;
+                    $('relockBtn').hidden = !(this.isRelay && !readonly);
+                    $('unlockBtn').hidden = this.remoteWritesDisabled;
+                    $('unlockHint').hidden = !this.remoteWritesDisabled;
+
+                    const badge = $('accessBadge');
+                    if (readonly) {
+                        badge.hidden = false;
+                        badge.dataset.access = 'readonly';
+                        $('accessIcon').innerHTML = '<use href="#i-lock"/>';
+                        $('accessText').innerHTML = '<span class="long">Public </span>Read-Only<span class="long"> Telemetry</span>';
+                    } else if (this.isRelay) {
+                        badge.hidden = false;
+                        badge.dataset.access = 'relay-control';
+                        $('accessIcon').innerHTML = '<use href="#i-unlock"/>';
+                        $('accessText').innerHTML = 'Relay<span class="long"> control</span>';
+                    } else {
+                        badge.hidden = true;
+                    }
+                    if (this.chart) this.chart.resize();
+                }
+
+                renderRelayFacts() {
+                    const link = $('roPiLink');
+                    if (this.piConnected === true) { link.textContent = 'Connected'; link.className = 'ok'; }
+                    else if (this.piConnected === false) { link.textContent = 'Offline'; link.className = 'bad'; }
+                    else { link.textContent = 'Checking…'; link.className = ''; }
+                    const seen = this.lastSeenAt || (this.lastReadingAt !== null ? this.lastReadingAt : null);
+                    $('roLastSeen').textContent = seen ? fmtAgo(seen) : '–';
+                }
+
+                // ----- Writes -----
+                authHeaders() {
+                    const headers = {};
+                    const key = store.get('api_key', '');
+                    if (key) headers['X-API-Key'] = key;
+                    return headers;
+                }
+
+                async write(path, options) {
+                    const o = options || {};
+                    const init = { method: o.method || 'GET', headers: this.authHeaders(), cache: 'no-store' };
+                    if (o.body) {
+                        init.headers['Content-Type'] = 'application/json';
+                        init.body = JSON.stringify(o.body);
+                    }
+                    let res;
+                    try {
+                        res = await fetch(path, init);
+                    } catch (e) {
+                        this.toast("Couldn't reach the controller. Check the connection and try again.", 'error');
+                        return null;
+                    }
+                    let data = null;
+                    try { data = await res.json(); } catch (e) { data = null; }
+
+                    if (res.status === 403) {
+                        const err = String((data && data.error) || '').toLowerCase();
+                        if (err.indexOf('remote writes disabled') !== -1) {
+                            this.isRelay = true;
+                            this.remoteWritesDisabled = true;
+                            session.remove('relay_unlocked');
+                            this.setAccess('readonly');
+                            this.toast('This relay is read-only. Control the machine from the local network.', 'warn');
+                        } else {
+                            const msg = (data && data.message) || 'API key required for this action.';
+                            this.setKeyStatus('error', msg);
+                            $('keyDrawer').open = true;
+                            $('apiKeyInput').focus();
+                            this.toast(msg, 'error');
+                        }
+                        return null;
+                    }
+                    if (!res.ok || !data || data.success === false) {
+                        const msg = (data && (data.message || data.error)) || 'Request failed (HTTP ' + res.status + ').';
+                        this.toast(msg, 'error');
+                        return null;
+                    }
+                    return data;
+                }
+
+                // ----- API key -----
+                initApiKey() {
+                    const input = $('apiKeyInput');
+                    const saved = store.get('api_key', '');
+                    input.value = saved;
+                    this.setKeyStatus(saved ? 'saved' : 'empty');
+
+                    $('apiKeyShow').addEventListener('click', (e) => {
+                        const show = input.type === 'password';
+                        input.type = show ? 'text' : 'password';
+                        e.currentTarget.setAttribute('aria-pressed', String(show));
+                        e.currentTarget.textContent = show ? 'Hide' : 'Show';
+                    });
+                    $('apiKeyForm').addEventListener('submit', (e) => {
+                        e.preventDefault();
+                        const key = input.value.trim();
+                        if (key) {
+                            store.set('api_key', key);
+                            this.setKeyStatus('saved');
+                            this.toast('API key saved in this browser.', 'ok');
+                        } else {
+                            store.remove('api_key');
+                            this.setKeyStatus('empty');
+                            this.toast('API key cleared.', 'info');
+                        }
+                    });
+                    $('apiKeyClear').addEventListener('click', () => {
+                        input.value = '';
+                        store.remove('api_key');
+                        this.setKeyStatus('empty');
+                        this.toast('API key cleared.', 'info');
+                    });
+                }
+
+                setKeyStatus(state, message) {
+                    const chip = $('keyChip');
+                    const status = $('apiKeyStatus');
+                    chip.dataset.key = state;
+                    chip.textContent = state === 'saved' ? 'Saved' : state === 'error' ? 'Rejected' : 'Not set';
+                    status.className = 'hint' + (state === 'error' ? ' error' : state === 'saved' ? ' ok' : '');
+                    if (state === 'error') status.textContent = (message || 'The controller rejected this key.') + ' Update it and save.';
+                    else if (state === 'saved') status.textContent = 'Key saved in this browser. Sent as the X-API-Key header on writes.';
+                    else status.textContent = 'No key set. Writes only work if the Pi has no API_KEY configured.';
+                }
+
+                // ----- PID tuning -----
+                initPidDrawer() {
+                    const sent = safeJSON(store.get('pid_last_sent', '{}'), {});
+                    const hasSent = PID_PARAMS.some((p) => Number.isFinite(Number(sent[p.key])));
+                    this.pidBaseline = {};
+                    PID_PARAMS.forEach((p) => {
+                        const v = Number.isFinite(Number(sent[p.key])) ? Number(sent[p.key]) : p.def;
+                        this.pidBaseline[p.key] = v;
+                        const input = $('pid_' + p.key);
+                        input.value = String(v);
+                        input.addEventListener('input', () => this.updatePidDirty());
+                    });
+                    if (hasSent) {
+                        $('pidSource').textContent = "The Pi doesn't report live gains. These are the last values sent from this browser; only changed values are sent.";
+                    }
+                    $('pidForm').addEventListener('submit', (e) => {
+                        e.preventDefault();
+                        this.sendPid();
+                    });
+                    $('pidReset').addEventListener('click', () => {
+                        PID_PARAMS.forEach((p) => { $('pid_' + p.key).value = String(this.pidBaseline[p.key]); });
+                        this.updatePidDirty();
+                    });
+                    this.updatePidDirty();
+                }
+
+                pidChanges() {
+                    const changes = [];
+                    let invalid = null;
+                    PID_PARAMS.forEach((p) => {
+                        const input = $('pid_' + p.key);
+                        const raw = input.value.trim();
+                        const v = Number(raw);
+                        const valid = raw !== '' && Number.isFinite(v) && v >= 0 && v <= p.max;
+                        input.setAttribute('aria-invalid', String(!valid));
+                        const dirty = valid && v !== this.pidBaseline[p.key];
+                        input.dataset.dirty = String(dirty);
+                        if (!valid && !invalid) invalid = p.label + ' must be between 0 and ' + p.max + '.';
+                        if (dirty) changes.push({ param: p, value: v });
+                    });
+                    return { changes: changes, invalid: invalid };
+                }
+
+                updatePidDirty() {
+                    const r = this.pidChanges();
+                    const btn = $('pidSend');
+                    const err = $('pidError');
+                    err.hidden = !r.invalid;
+                    err.className = 'hint error';
+                    err.textContent = r.invalid || '';
+                    btn.disabled = !!r.invalid || r.changes.length === 0;
+                    btn.textContent = r.changes.length
+                        ? 'Send ' + r.changes.length + ' change' + (r.changes.length === 1 ? '' : 's')
+                        : 'No changes';
+                }
+
+                async sendPid() {
+                    const r = this.pidChanges();
+                    if (r.invalid || !r.changes.length) return;
+                    const btn = $('pidSend');
+                    btn.disabled = true;
+                    btn.setAttribute('aria-busy', 'true');
+                    const sent = safeJSON(store.get('pid_last_sent', '{}'), {});
+                    let done = 0;
+                    for (const c of r.changes) {
+                        const data = await this.write('/api/pid/update', {
+                            method: 'POST',
+                            body: { parameter: c.param.key, value: c.value }
+                        });
+                        if (!data) break;
+                        const v = Number.isFinite(Number(data.value)) ? Number(data.value) : c.value;
+                        this.pidBaseline[c.param.key] = v;
+                        sent[c.param.key] = v;
+                        done++;
+                    }
+                    btn.removeAttribute('aria-busy');
+                    if (done) {
+                        store.set('pid_last_sent', JSON.stringify(sent));
+                        this.toast(done === 1
+                            ? 'Updated ' + r.changes[0].param.label + ' to ' + r.changes[0].value + '.'
+                            : 'Updated ' + done + ' gains.', 'ok');
+                    }
+                    this.updatePidDirty();
+                }
+
+                // ----- Grouphead offset -----
+                initOffset() {
+                    const input = $('offsetInput');
+                    input.value = String(this.offset);
+                    const set = (v) => {
+                        if (!Number.isFinite(v)) { input.value = String(this.offset); return; }
+                        this.offset = clamp(Math.round(v * 2) / 2, 0, 30);
+                        input.value = String(this.offset);
+                        store.set('grouphead_offset', String(this.offset));
+                        this.renderTelemetry();
+                        $('setpointGroup').textContent = fmtT(this.draft - this.offset);
+                        this.renderPresets();
+                    };
+                    $('offsetDown').addEventListener('click', () => set(this.offset - 0.5));
+                    $('offsetUp').addEventListener('click', () => set(this.offset + 0.5));
+                    input.addEventListener('change', () => set(parseFloat(input.value)));
+                }
+
+                // ----- Toasts -----
+                toast(message, type) {
+                    const kind = type || 'ok';
+                    const wrap = $('toasts');
+                    const el = document.createElement('div');
+                    el.className = 'toast toast-' + kind;
+                    el.textContent = message;
+                    wrap.appendChild(el);
+                    while (wrap.children.length > 3) wrap.removeChild(wrap.firstChild);
+                    requestAnimationFrame(() => el.classList.add('in'));
+                    setTimeout(() => {
+                        el.classList.remove('in');
+                        setTimeout(() => el.remove(), 260);
+                    }, kind === 'error' ? 5000 : 3200);
+                }
+            }
+
+            function start() {
+                window.dashboard = new SilviaDashboard();
+            }
+
+            if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+            else start();
+        })();
+    </script>
 </body>
 </html>
