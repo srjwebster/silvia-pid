@@ -1,11 +1,11 @@
 {
-  "target_temperature": 100,
-  "espresso_temperature": 100,
+  "target_temperature": 102,
+  "espresso_temperature": 102,
   "steam_temperature": 140,
-  "proportional": 3.0,
-  "integral": 0.05,
-  "derivative": 30.0,
-  "recovery_proportional": 4.0,
-  "recovery_integral": 0.08,
-  "recovery_derivative": 35.0
+  "proportional": 10,
+  "integral": 0.28,
+  "derivative": 42,
+  "recovery_proportional": 12,
+  "recovery_integral": 0.5,
+  "recovery_derivative": 60
 }
