@@ -118,10 +118,11 @@ let lastMachineState = null;
 let previousMachineState = null; // Track previous state to detect transitions
 let pidResetOnHeatingStart = false; // Flag to ensure we only reset PID once per heating cycle
 const CONFIG_FILE = 'config.json';
-const STATE_UPDATE_THROTTLE_MS = 5000; // Only update state in config.json every 5 seconds max
+const MACHINE_STATE_FILE = process.env.MACHINE_STATE_FILE || '/tmp/machine-state.json';
+const STATE_UPDATE_THROTTLE_MS = 5000; // Only update state in /tmp/machine-state.json every 5 seconds max
 let lastStateUpdateTime = 0;
 
-// Helper function to update machine state in config.json
+// Helper function to update machine state in /tmp/machine-state.json (avoids SD card wear on config.json)
 function updateMachineState(newState) {
   const now = Date.now();
   
@@ -136,30 +137,13 @@ function updateMachineState(newState) {
   }
   
   try {
-    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-    config.machine_state = newState;
-    config.machine_state_updated = new Date().toISOString();
-    
-    // Write with permission retry (similar to web-server.js)
-    try {
-      fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
-    } catch (writeErr) {
-      if (writeErr.code === 'EACCES') {
-        // Permission denied - try to fix permissions and retry
-        try {
-          fs.chmodSync(CONFIG_FILE, 0o666);
-          fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
-          if (DEBUG) {
-            console.warn('Fixed config.json permissions and retried state update');
-          }
-        } catch (retryErr) {
-          console.error('Failed to update machine state in config.json:', retryErr);
-          return;
-        }
-      } else {
-        throw writeErr;
-      }
-    }
+    const payload = {
+      machine_state: newState,
+      machine_state_updated: new Date().toISOString()
+    };
+    const tmpFile = `${MACHINE_STATE_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(payload));
+    fs.renameSync(tmpFile, MACHINE_STATE_FILE);
     
     lastMachineState = newState;
     lastStateUpdateTime = now;
@@ -319,13 +303,16 @@ async function insert(temperature, output) {
       lastOffStateRecording = Date.now();
     }
     
-    // Add to buffer
+    // Add to buffer (cap size so RAM stays bounded if MongoDB is unavailable)
     writeBuffer.push({
       temperature: temperature,
       output: output,
       timestamp: Date.now(),
       pid_mode: inRecoveryPhase ? 'recovery' : 'normal'
     });
+    if (writeBuffer.length > 1000) {
+      writeBuffer.shift();
+    }
     
     // Write batch when buffer is full
     if (writeBuffer.length >= BATCH_SIZE) {

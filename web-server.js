@@ -14,6 +14,7 @@ const HTTP_PORT = parseInt(process.env.HTTP_PORT || '80');
 const HTTPS_PORT = parseInt(process.env.HTTPS_PORT || '443');
 const MONGODB_URL = process.env.MONGODB_URL || 'mongodb://localhost';
 const CONFIG_FILE = process.env.CONFIG_FILE || path.join(__dirname, 'config.json');
+const MACHINE_STATE_FILE = process.env.MACHINE_STATE_FILE || '/tmp/machine-state.json';
 const API_KEY = process.env.API_KEY || ''; // API key for write operations
 
 // create new express app and save it as "app"
@@ -577,14 +578,15 @@ app.get('/api/mode', (req, res) => {
     
     const steamTimeRemaining = steamTimer ? Math.ceil((steamTimer._idleStart + steamTimer._idleTimeout - Date.now()) / 1000) : null;
     
+    const stateInfo = readMachineState();
     res.json({
       mode: actualMode,
       target_temperature: config.target_temperature,
       espresso_temperature: config.espresso_temperature || 100,
       steam_temperature: config.steam_temperature || 140,
       steam_time_remaining: steamTimeRemaining,
-      machine_state: config.machine_state || 'unknown',
-      machine_state_updated: config.machine_state_updated || null
+      machine_state: stateInfo.machine_state,
+      machine_state_updated: stateInfo.machine_state_updated
     });
   } catch (err) {
     console.error('Failed to get mode:', err);
@@ -595,23 +597,41 @@ app.get('/api/mode', (req, res) => {
   }
 });
 
-// API endpoint to get machine state
-app.get('/api/machine-state', (req, res) => {
+// Helper to read volatile machine state from /tmp/machine-state.json (with config.json fallback)
+function readMachineState() {
+  try {
+    if (fs.existsSync(MACHINE_STATE_FILE)) {
+      const data = JSON.parse(fs.readFileSync(MACHINE_STATE_FILE, 'utf8'));
+      const state = data.machine_state || 'unknown';
+      return {
+        machine_state: state,
+        machine_state_updated: data.machine_state_updated || null,
+        description: getMachineStateDescription(state)
+      };
+    }
+  } catch (err) {
+    // Fall through to config.json fallback
+  }
   try {
     const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-    
-    res.json({
-      machine_state: config.machine_state || 'unknown',
+    const state = config.machine_state || 'unknown';
+    return {
+      machine_state: state,
       machine_state_updated: config.machine_state_updated || null,
-      description: getMachineStateDescription(config.machine_state)
-    });
+      description: getMachineStateDescription(state)
+    };
   } catch (err) {
-    console.error('Failed to get machine state:', err);
-    res.status(500).json({
-      error: 'Failed to get machine state',
-      message: err.message
-    });
+    return {
+      machine_state: 'unknown',
+      machine_state_updated: null,
+      description: getMachineStateDescription('unknown')
+    };
   }
+}
+
+// API endpoint to get machine state
+app.get('/api/machine-state', (req, res) => {
+  res.json(readMachineState());
 });
 
 // Helper function to get human-readable state description
@@ -723,42 +743,19 @@ let lastMachineState = null;
 
 // Send current machine state to a client
 function sendMachineState(socket) {
-  try {
-    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-    const state = {
-      machine_state: config.machine_state || 'unknown',
-      machine_state_updated: config.machine_state_updated || null,
-      description: getMachineStateDescription(config.machine_state)
-    };
-    socket.emit('machine_state', state);
-  } catch (err) {
-    console.error('Error sending machine state:', err);
-  }
+  socket.emit('machine_state', readMachineState());
 }
 
 // Broadcast machine state to all connected clients
 function broadcastMachineState() {
-  try {
-    const config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-    const currentState = config.machine_state || 'unknown';
-    
-    // Only broadcast if state changed
-    if (currentState !== lastMachineState) {
-      const state = {
-        machine_state: currentState,
-        machine_state_updated: config.machine_state_updated || null,
-        description: getMachineStateDescription(currentState)
-      };
-      
-      io.emit('machine_state', state);
-      lastMachineState = currentState;
-      
-      if (io.sockets.sockets.size > 0) {
-        console.log(`Broadcasted machine state change: ${currentState} to ${io.sockets.sockets.size} client(s)`);
-      }
+  const state = readMachineState();
+  if (state.machine_state !== lastMachineState) {
+    io.emit('machine_state', state);
+    lastMachineState = state.machine_state;
+
+    if (io.sockets.sockets.size > 0) {
+      console.log(`Broadcasted machine state change: ${state.machine_state} to ${io.sockets.sockets.size} client(s)`);
     }
-  } catch (err) {
-    console.error('Error broadcasting machine state:', err);
   }
 }
 
