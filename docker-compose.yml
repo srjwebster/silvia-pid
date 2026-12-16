@@ -36,8 +36,9 @@ services:
     logging: *default-logging
     environment:
       - MONGO_INITDB_DATABASE=pid
+    command: ["--nojournal"]
     tmpfs:
-      - /data/db:size=128m
+      - /data/db:size=256m
     volumes:
       - mongodb_config:/data/configdb
     ports:
