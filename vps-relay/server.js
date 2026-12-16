@@ -13,6 +13,7 @@ const INDEX_HTML_PATH = path.resolve(
 const HISTORY_LIMIT = parseInt(process.env.HISTORY_LIMIT || '600', 10);
 const ALLOW_REMOTE_WRITES = process.env.ALLOW_REMOTE_WRITES === 'true';
 const PI_API_KEY = process.env.PI_API_KEY || '';
+const PI_TLS_INSECURE = process.env.PI_TLS_INSECURE === 'true';
 
 if (!PI_URL) {
   console.error('Missing required PI_URL environment variable (e.g. http://192.168.1.50:80)');
@@ -88,7 +89,8 @@ const piSocket = ioClient(PI_URL, {
   reconnection: true,
   reconnectionDelay: 2000,
   reconnectionDelayMax: 15000,
-  timeout: 10000
+  timeout: 10000,
+  ...(PI_TLS_INSECURE ? { rejectUnauthorized: false } : {})
 });
 
 piSocket.on('connect', () => {
