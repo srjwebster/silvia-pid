@@ -1,3 +1,9 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   # pigpiod daemon service (required for GPIO control)
   # Using docker-alpine-pigpiod image - runs pigpiod in a container
@@ -6,6 +12,7 @@ services:
     image: zinen2/alpine-pigpiod:latest
     container_name: silvia-pigpiod
     restart: unless-stopped
+    logging: *default-logging
     privileged: true  # Required for GPIO access
     network_mode: host  # Expose pigpiod on host network
     # Alternative: use device mapping instead of privileged
@@ -26,10 +33,12 @@ services:
     image: mongo:4.4.18
     container_name: silvia-mongodb
     restart: unless-stopped
+    logging: *default-logging
     environment:
       - MONGO_INITDB_DATABASE=pid
+    tmpfs:
+      - /data/db:size=128m
     volumes:
-      - mongodb_data:/data/db
       - mongodb_config:/data/configdb
     ports:
       - "27017:27017"  # Expose to host for silvia-pid container (uses network_mode: host)
@@ -48,6 +57,7 @@ services:
     build: .
     container_name: silvia-pid-app
     restart: unless-stopped
+    logging: *default-logging
     privileged: true  # Required for GPIO device access (pigpio library checks permissions)
     network_mode: host  # Required to access pigpiod daemon on localhost:8888
     depends_on:
@@ -97,6 +107,7 @@ services:
     image: louislam/uptime-kuma:1
     container_name: uptime-kuma
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "3001:3001"
     volumes:
@@ -115,8 +126,6 @@ networks:
     driver: bridge
 
 volumes:
-  mongodb_data:
-    driver: local
   mongodb_config:
     driver: local
   silvia_logs:
