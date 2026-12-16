@@ -64,8 +64,6 @@ services:
     depends_on:
       pigpiod:
         condition: service_healthy
-      mongodb:
-        condition: service_healthy
     environment:
       - MONGODB_URL=mongodb://localhost:27017  # Use localhost since we're on host network
       - USE_SSL=${USE_SSL:-false}
