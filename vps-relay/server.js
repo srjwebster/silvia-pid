@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { Server } = require('socket.io');
@@ -14,6 +15,9 @@ const HISTORY_LIMIT = parseInt(process.env.HISTORY_LIMIT || '600', 10);
 const ALLOW_REMOTE_WRITES = process.env.ALLOW_REMOTE_WRITES === 'true';
 const PI_API_KEY = process.env.PI_API_KEY || '';
 const PI_TLS_INSECURE = process.env.PI_TLS_INSECURE === 'true';
+const HOT_THRESHOLD_C = parseFloat(process.env.HOT_THRESHOLD_C || '95');
+const BREW_OFFSET_C = parseFloat(process.env.BREW_OFFSET_C || '10');
+const STATE_FILE = process.env.STATE_FILE || '/tmp/relay-state.json';
 
 if (!PI_URL) {
   console.error('Missing required PI_URL environment variable (e.g. http://192.168.1.50:80)');
@@ -45,6 +49,41 @@ let modeState = {
 };
 let piConnected = false;
 let lastSeenAt = null;
+let lastHotAt = null;
+
+try {
+  if (fs.existsSync(STATE_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (saved && typeof saved.lastHotAt === 'string') {
+      lastHotAt = saved.lastHotAt;
+    }
+  }
+} catch (err) {
+  console.warn('Could not load relay state file:', err.message);
+}
+
+function saveRelayState() {
+  try {
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ lastHotAt }));
+  } catch (err) {
+    // Non-fatal
+  }
+}
+
+function updateHotTimestamp(readings) {
+  if (!Array.isArray(readings) || readings.length === 0) return;
+  let updated = false;
+  for (const r of readings) {
+    if (r && typeof r.temperature === 'number' && r.temperature >= HOT_THRESHOLD_C) {
+      const ts = typeof r.timestamp === 'number' ? new Date(r.timestamp).toISOString() : new Date().toISOString();
+      if (!lastHotAt || ts > lastHotAt) {
+        lastHotAt = ts;
+        updated = true;
+      }
+    }
+  }
+  if (updated) saveRelayState();
+}
 
 function markSeen() {
   lastSeenAt = new Date().toISOString();
@@ -103,6 +142,7 @@ piSocket.on('connect', () => {
 piSocket.on('temp_history', (data) => {
   if (!Array.isArray(data)) return;
   tempHistory = data.slice(-HISTORY_LIMIT);
+  updateHotTimestamp(tempHistory);
   markSeen();
   io.emit('temp_history', tempHistory);
 });
@@ -111,6 +151,7 @@ piSocket.on('temp_update', (newReadings) => {
   if (!Array.isArray(newReadings) || newReadings.length === 0) return;
   tempHistory.push(...newReadings);
   trimHistory();
+  updateHotTimestamp(newReadings);
   markSeen();
   io.emit('temp_update', newReadings);
 });
@@ -186,8 +227,46 @@ app.get('/health', (req, res) => {
     relay: true,
     pi_connected: piConnected,
     last_seen_at: lastSeenAt,
+    last_hot_at: lastHotAt,
     cached_readings: tempHistory.length,
     connected_clients: io.sockets.sockets.size
+  });
+});
+
+app.get('/api/widget', (req, res) => {
+  const latest = tempHistory.length > 0 ? tempHistory[tempHistory.length - 1] : null;
+  const boilerTemp = latest && typeof latest.temperature === 'number'
+    ? Math.round(latest.temperature * 10) / 10
+    : null;
+  const brewTemp = boilerTemp !== null
+    ? Math.round((boilerTemp - BREW_OFFSET_C) * 10) / 10
+    : null;
+  const outputPct = latest && typeof latest.output === 'number'
+    ? Math.round((latest.output / 255) * 1000) / 10
+    : null;
+  const live = Boolean(piConnected && boilerTemp !== null && boilerTemp >= HOT_THRESHOLD_C);
+
+  const sparkline = tempHistory.slice(-60).map((r) => ({
+    t: r.timestamp,
+    c: typeof r.temperature === 'number' ? Math.round(r.temperature * 10) / 10 : null,
+    o: typeof r.output === 'number' ? Math.round((r.output / 255) * 1000) / 10 : 0
+  }));
+
+  res.json({
+    online: piConnected,
+    live,
+    hot_threshold_c: HOT_THRESHOLD_C,
+    brew_offset_c: BREW_OFFSET_C,
+    boiler_temp: boilerTemp,
+    brew_temp: brewTemp,
+    target_temp: modeState.target_temperature ?? null,
+    output_pct: outputPct,
+    machine_state: machineState.machine_state || 'offline',
+    mode: modeState.mode || 'off',
+    pid_mode: latest?.pid_mode || null,
+    last_seen_at: lastSeenAt,
+    last_hot_at: lastHotAt,
+    sparkline
   });
 });
 
