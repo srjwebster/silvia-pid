@@ -1,4 +1,3 @@
-const pigpioClient = require('pigpio-client');
 const spawn = require('child_process').spawn;
 const fs = require('fs');
 
@@ -6,37 +5,100 @@ const fs = require('fs');
 // When false, reduces verbose logging to minimize SD card wear
 const DEBUG = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
 
-// Initialize GPIO with error handling - using pigpio-client to connect to pigpiod daemon
-// We're using docker-alpine-pigpiod container which runs pigpiod on localhost:8888
-// pigpio-client connects via socket, no direct hardware access needed
+// Classic parallel PID controller with derivative-on-measurement, EMA derivative filter,
+// conditional saturation anti-windup, and bumpless tuning/setpoint updates.
+class ClassicPID {
+  constructor({
+    setpoint = 100,
+    Kp = 18.0,
+    Ki = 0.08,
+    Kd = 75.0,
+    minOutput = 0,
+    maxOutput = 255,
+    maxIntegral = maxOutput * 0.25,
+    dFilterAlpha = 0.3,
+  } = {}) {
+    this.setpoint = setpoint;
+    this.Kp = Kp;
+    this.Ki = Ki;
+    this.Kd = Kd;
+    this.minOutput = minOutput;
+    this.maxOutput = maxOutput;
+    this.maxIntegral = maxIntegral;
+    this.dFilterAlpha = dFilterAlpha;
+
+    this.integral = 0;
+    this.prevTemp = null;
+    this.prevRate = null;
+    this.lastTime = null;
+    this.lastTerms = { P: 0, I: 0, D: 0, output: 0, saturated: false };
+  }
+
+  setTunings({ Kp, Ki, Kd }) {
+    if (typeof Kp === 'number') this.Kp = Kp;
+    if (typeof Ki === 'number') this.Ki = Ki;
+    if (typeof Kd === 'number') this.Kd = Kd;
+  }
+
+  setSetpoint(setpoint) {
+    if (typeof setpoint === 'number') {
+      this.setpoint = setpoint;
+    }
+  }
+
+  reset() {
+    this.integral = 0;
+    this.prevTemp = null;
+    this.prevRate = null;
+    this.lastTime = null;
+    this.lastTerms = { P: 0, I: 0, D: 0, output: 0, saturated: false };
+  }
+
+  calculate(temperature, nowMs = Date.now()) {
+    let dt = 1.0;
+    if (this.lastTime !== null) {
+      dt = Math.max(0.1, Math.min(10.0, (nowMs - this.lastTime) / 1000));
+    }
+    this.lastTime = nowMs;
+
+    const error = this.setpoint - temperature;
+    const P = this.Kp * error;
+
+    // Derivative on measurement (no derivative kick on setpoint changes)
+    let D = 0;
+    if (this.prevTemp !== null) {
+      const rawRate = (temperature - this.prevTemp) / dt;
+      const filteredRate = this.prevRate === null
+        ? rawRate
+        : (this.dFilterAlpha * rawRate + (1 - this.dFilterAlpha) * this.prevRate);
+      this.prevRate = filteredRate;
+      D = filteredRate === 0 ? 0 : -this.Kd * filteredRate;
+    }
+    this.prevTemp = temperature;
+
+    // Conditional anti-windup: only integrate when output is not saturating in the error direction
+    const candidateI = Math.max(0, Math.min(this.maxIntegral, this.integral + this.Ki * error * dt));
+    const unclamped = P + candidateI + D;
+    const saturatingHigh = unclamped > this.maxOutput && error > 0;
+    const saturatingLow = unclamped < this.minOutput && error < 0;
+
+    if (!saturatingHigh && !saturatingLow) {
+      this.integral = candidateI;
+    }
+
+    const rawOutput = P + this.integral + D;
+    const output = Math.max(this.minOutput, Math.min(this.maxOutput, rawOutput));
+    const saturated = rawOutput > this.maxOutput || rawOutput < this.minOutput;
+
+    this.lastTerms = { P, I: this.integral, D, output, saturated };
+    return output;
+  }
+}
+
 let pigpio = null;
 let boiler = null;
 let gpioAvailable = false;
-
-// Connect to pigpiod daemon (running in docker-alpine-pigpiod container)
-pigpio = pigpioClient.pigpio({host: 'localhost', port: 8888});
-
-// Wait for connection
-pigpio.once('connected', (info) => {
-  console.log('Connected to pigpiod daemon:', info);
-  // Create GPIO pin 16 as output
-  boiler = pigpio.gpio(16);
-  boiler.modeSet('output');
-  gpioAvailable = true;
-  console.log('GPIO initialized successfully (connected to pigpiod daemon on localhost:8888)');
-});
-
-pigpio.once('error', (err) => {
-  console.error('WARNING: Failed to connect to pigpiod daemon:', err.message);
-  console.error('Ensure pigpiod container is running: docker ps | grep pigpiod');
-  gpioAvailable = false;
-  console.error('Process will continue but relay control will be disabled');
-});
-
-// Start connection
-pigpio.connect(); 
-const liquidPID = require('liquid-pid');
-const MongoClient = require('mongodb').MongoClient;
+let client = null;
 
 // Temperature and safety constants
 const MIN_TEMP = 0.0;
@@ -57,12 +119,12 @@ let lastValidTemperature = null;
 let lastKnownGoodConfig = null; // Fallback if config.json is corrupted
 
 // PID parameters - normal and recovery modes
-let proportional = 4.0;
-let integral = 0.1;
-let derivative = 5.0;
-let recovery_proportional = 6.0;
-let recovery_integral = 0.2;
-let recovery_derivative = 8.0;
+let proportional = 14.0;
+let integral = 0.06;
+let derivative = 145.0;
+let recovery_proportional = 15.0;
+let recovery_integral = 0.03;
+let recovery_derivative = 160.0;
 
 // Recovery phase detection - for cold water refills
 const TEMP_HISTORY_SIZE = 60;
@@ -83,7 +145,6 @@ let lastOffStateRecording = 0;
 const OFF_STATE_RECORDING_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes
 
 const url = process.env.MONGODB_URL || 'mongodb://localhost:27017';
-const client = new MongoClient(url, {useUnifiedTopology: true});
 
 // MongoDB connection with retry logic
 let mongoConnected = false;
@@ -92,6 +153,7 @@ const MAX_MONGO_RETRIES = 5;
 const MONGO_RETRY_DELAY = 5000; // 5 seconds
 
 async function connectMongoDB() {
+  if (!client) return;
   try {
     await client.connect();
     mongoConnected = true;
@@ -109,9 +171,6 @@ async function connectMongoDB() {
     }
   }
 }
-
-// Start MongoDB connection
-connectMongoDB();
 
 // Machine state tracking
 let lastMachineState = null;
@@ -419,30 +478,30 @@ function initializePID() {
       ? config['target_temperature']
       : (lastKnownGoodConfig?.target_temp || 100);
     
-    proportional = typeof config['proportional'] === 'number' && config['proportional'] >= 0 && config['proportional'] <= 10
+    proportional = typeof config['proportional'] === 'number' && config['proportional'] >= 0 && config['proportional'] <= 50
       ? config['proportional']
-      : (lastKnownGoodConfig?.proportional || 4.0);
+      : (lastKnownGoodConfig?.proportional || 14.0);
     
     integral = typeof config['integral'] === 'number' && config['integral'] >= 0 && config['integral'] <= 5
       ? config['integral']
-      : (lastKnownGoodConfig?.integral || 0.1);
+      : (lastKnownGoodConfig?.integral || 0.06);
     
-    derivative = typeof config['derivative'] === 'number' && config['derivative'] >= 0 && config['derivative'] <= 100
+    derivative = typeof config['derivative'] === 'number' && config['derivative'] >= 0 && config['derivative'] <= 200
       ? config['derivative']
-      : (lastKnownGoodConfig?.derivative || 5.0);
+      : (lastKnownGoodConfig?.derivative || 145.0);
     
     // Recovery mode PID parameters (for cold water refills - faster heating, but still good damping)
-    recovery_proportional = typeof config['recovery_proportional'] === 'number' && config['recovery_proportional'] >= 0 && config['recovery_proportional'] <= 10
+    recovery_proportional = typeof config['recovery_proportional'] === 'number' && config['recovery_proportional'] >= 0 && config['recovery_proportional'] <= 50
       ? config['recovery_proportional']
-      : (lastKnownGoodConfig?.recovery_proportional || 6.0);
+      : (lastKnownGoodConfig?.recovery_proportional || 15.0);
     
     recovery_integral = typeof config['recovery_integral'] === 'number' && config['recovery_integral'] >= 0 && config['recovery_integral'] <= 5
       ? config['recovery_integral']
-      : (lastKnownGoodConfig?.recovery_integral || 0.2);
+      : (lastKnownGoodConfig?.recovery_integral || 0.03);
     
-    recovery_derivative = typeof config['recovery_derivative'] === 'number' && config['recovery_derivative'] >= 0 && config['recovery_derivative'] <= 100
+    recovery_derivative = typeof config['recovery_derivative'] === 'number' && config['recovery_derivative'] >= 0 && config['recovery_derivative'] <= 200
       ? config['recovery_derivative']
-      : (lastKnownGoodConfig?.recovery_derivative || 8.0);
+      : (lastKnownGoodConfig?.recovery_derivative || 160.0);
     
     // Save as last known good config
     lastKnownGoodConfig = {
@@ -472,13 +531,13 @@ function initializePID() {
     } else {
       console.error('No valid config available, using safe defaults');
       // Use safe defaults
-      target_temp = 100;
-      proportional = 2.5;
-      integral = 0.05;
-      derivative = 10.0;
-      recovery_proportional = 4.0;
-      recovery_integral = 0.1;
-      recovery_derivative = 12.0;
+      target_temp = 102;
+      proportional = 14.0;
+      integral = 0.06;
+      derivative = 145.0;
+      recovery_proportional = 15.0;
+      recovery_integral = 0.03;
+      recovery_derivative = 160.0;
     }
   }
 
@@ -487,25 +546,30 @@ function initializePID() {
   const currentKi = inRecoveryPhase ? recovery_integral : integral;
   const currentKd = inRecoveryPhase ? recovery_derivative : derivative;
   
-  pidController = new liquidPID({
-    temp: {
-      ref: target_temp,
-    },
-    Pmax: MAX_OUTPUT,
-    Kp: currentKp,
-    Ki: currentKi,
-    Kd: currentKd,
-  });
+  if (!pidController) {
+    pidController = new ClassicPID({
+      setpoint: target_temp,
+      Kp: currentKp,
+      Ki: currentKi,
+      Kd: currentKd,
+      minOutput: 0,
+      maxOutput: MAX_OUTPUT,
+    });
+  } else {
+    // Bumpless update: preserve integral & derivative state across mode/config changes
+    pidController.setSetpoint(target_temp);
+    pidController.setTunings({ Kp: currentKp, Ki: currentKi, Kd: currentKd });
+  }
   
   const modeStr = inRecoveryPhase ? 'RECOVERY' : 'NORMAL';
-  console.log(`PID initialized (${modeStr}): Kp=${currentKp}, Ki=${currentKi}, Kd=${currentKd}, Target=${target_temp}°C`);
+  console.log(`PID configured (${modeStr}): Kp=${currentKp}, Ki=${currentKi}, Kd=${currentKd}, Target=${target_temp}°C`);
 }
 
 // Switch PID mode (normal vs recovery)
 function switchPIDMode(recovery) {
   if (recovery !== inRecoveryPhase) {
     inRecoveryPhase = recovery;
-    // Reinitialize PID with new parameters
+    // Bumplessly update PID gains without wiping integral state
     initializePID();
     if (DEBUG) {
       console.log(`Switched to ${recovery ? 'RECOVERY' : 'NORMAL'} PID mode`);
@@ -513,198 +577,223 @@ function switchPIDMode(recovery) {
   }
 }
 
-// Initialize PID on startup
-initializePID();
-
-// Reload config every 10 seconds (not every loop!)
-setInterval(() => {
-  try {
-    const newConfig = JSON.parse(fs.readFileSync('config.json', 'utf8'));
-    
-    // Validate new config values
-    const newTarget = typeof newConfig.target_temperature === 'number' ? newConfig.target_temperature : target_temp;
-    const newProportional = typeof newConfig.proportional === 'number' ? newConfig.proportional : proportional;
-    const newIntegral = typeof newConfig.integral === 'number' ? newConfig.integral : integral;
-    const newDerivative = typeof newConfig.derivative === 'number' ? newConfig.derivative : derivative;
-    const newRecoveryProportional = typeof newConfig.recovery_proportional === 'number' ? newConfig.recovery_proportional : recovery_proportional;
-    const newRecoveryIntegral = typeof newConfig.recovery_integral === 'number' ? newConfig.recovery_integral : recovery_integral;
-    const newRecoveryDerivative = typeof newConfig.recovery_derivative === 'number' ? newConfig.recovery_derivative : recovery_derivative;
-    
-    // Only reinitialize if config changed
-    if (newTarget !== target_temp ||
-        newProportional !== proportional ||
-        newIntegral !== integral ||
-        newDerivative !== derivative ||
-        newRecoveryProportional !== recovery_proportional ||
-        newRecoveryIntegral !== recovery_integral ||
-        newRecoveryDerivative !== recovery_derivative) {
-      
-      console.log('Config changed, reinitializing PID controller');
-      initializePID();
-    }
-  } catch (err) {
-    // Error already handled in initializePID, just log here
-    if (DEBUG) {
-      console.error('Error reading config:', err);
-    }
-  }
-}, 10000); // Check config every 10 seconds
-
 // Control loop - prevent overlapping executions
 let controlLoopRunning = false;
 
-setInterval(async () => {
-  // Prevent overlapping control loops
-  if (controlLoopRunning) {
-    console.warn('Previous control loop still running, skipping this cycle');
-    return;
-  }
-  
-  controlLoopRunning = true;
-  
-  try {
-    // Get temperature (async, with timeout)
-    const temperature = await getTemp((temp) => temp);
-    
-    // Safety check: Emergency shutdown if temperature too high
-    if (temperature > MAX_SAFE_TEMP) {
-      console.error(`EMERGENCY: Temperature ${temperature}°C exceeds maximum safe limit ${MAX_SAFE_TEMP}°C! Shutting down heater.`);
-      if (gpioAvailable && boiler) {
-        try {
-          boiler.analogWrite(0);
-        } catch (err) {
-          console.error('Error in emergency shutdown:', err);
-        }
-      } else {
-        console.error('WARNING: GPIO unavailable - cannot shut down heater!');
+function start() {
+  const pigpioClient = require('pigpio-client');
+  const MongoClient = require('mongodb').MongoClient;
+
+  // Connect to pigpiod daemon (running in docker-alpine-pigpiod container)
+  pigpio = pigpioClient.pigpio({host: 'localhost', port: 8888});
+
+  pigpio.once('connected', (info) => {
+    console.log('Connected to pigpiod daemon:', info);
+    boiler = pigpio.gpio(16);
+    boiler.modeSet('output');
+    gpioAvailable = true;
+    console.log('GPIO initialized successfully (connected to pigpiod daemon on localhost:8888)');
+  });
+
+  pigpio.once('error', (err) => {
+    console.error('WARNING: Failed to connect to pigpiod daemon:', err.message);
+    console.error('Ensure pigpiod container is running: docker ps | grep pigpiod');
+    gpioAvailable = false;
+    console.error('Process will continue but relay control will be disabled');
+  });
+
+  pigpio.connect();
+
+  client = new MongoClient(url, {useUnifiedTopology: true});
+  connectMongoDB();
+
+  // Initialize PID on startup
+  initializePID();
+
+  // Reload config every 10 seconds (not every loop!)
+  setInterval(() => {
+    try {
+      const newConfig = JSON.parse(fs.readFileSync('config.json', 'utf8'));
+      
+      // Validate new config values
+      const newTarget = typeof newConfig.target_temperature === 'number' ? newConfig.target_temperature : target_temp;
+      const newProportional = typeof newConfig.proportional === 'number' ? newConfig.proportional : proportional;
+      const newIntegral = typeof newConfig.integral === 'number' ? newConfig.integral : integral;
+      const newDerivative = typeof newConfig.derivative === 'number' ? newConfig.derivative : derivative;
+      const newRecoveryProportional = typeof newConfig.recovery_proportional === 'number' ? newConfig.recovery_proportional : recovery_proportional;
+      const newRecoveryIntegral = typeof newConfig.recovery_integral === 'number' ? newConfig.recovery_integral : recovery_integral;
+      const newRecoveryDerivative = typeof newConfig.recovery_derivative === 'number' ? newConfig.recovery_derivative : recovery_derivative;
+      
+      // Only update if config changed
+      if (newTarget !== target_temp ||
+          newProportional !== proportional ||
+          newIntegral !== integral ||
+          newDerivative !== derivative ||
+          newRecoveryProportional !== recovery_proportional ||
+          newRecoveryIntegral !== recovery_integral ||
+          newRecoveryDerivative !== recovery_derivative) {
+        
+        console.log('Config changed, updating PID controller');
+        initializePID();
       }
-      consecutiveFailures = MAX_CONSECUTIVE_FAILURES; // Trigger safety shutdown
-      controlLoopRunning = false;
+    } catch (err) {
+      if (DEBUG) {
+        console.error('Error reading config:', err);
+      }
+    }
+  }, 10000); // Check config every 10 seconds
+
+  setInterval(async () => {
+    // Prevent overlapping control loops
+    if (controlLoopRunning) {
+      console.warn('Previous control loop still running, skipping this cycle');
       return;
     }
     
-    // Update temperature history for recovery phase detection
-    const now = Date.now();
-    temperatureHistory.push({ temp: temperature, timestamp: now });
+    controlLoopRunning = true;
     
-    // Keep only last TEMP_HISTORY_SIZE readings
-    if (temperatureHistory.length > TEMP_HISTORY_SIZE) {
-      temperatureHistory.shift();
-    }
-    
-    // Detect recovery phase: check if temperature dropped significantly (cold water refill)
-    let recoveryPhaseDetected = false;
-    if (temperatureHistory.length >= 10) { // Need at least 10 seconds of history
-      const cutoffTime = now - (RECOVERY_WINDOW_SECONDS * 1000);
-      const recentHistory = temperatureHistory.filter(h => h.timestamp >= cutoffTime);
+    try {
+      // Get temperature (async, with timeout)
+      const temperature = await getTemp((temp) => temp);
       
-      if (recentHistory.length >= 2) {
-        // Find max temperature in the window (before drop)
-        const maxTemp = Math.max(...recentHistory.map(h => h.temp));
-        const currentTemp = temperature;
-        const tempDrop = maxTemp - currentTemp;
+      // Safety check: Emergency shutdown if temperature too high
+      if (temperature > MAX_SAFE_TEMP) {
+        console.error(`EMERGENCY: Temperature ${temperature}°C exceeds maximum safe limit ${MAX_SAFE_TEMP}°C! Shutting down heater.`);
+        if (gpioAvailable && boiler) {
+          try {
+            boiler.analogWrite(0);
+          } catch (err) {
+            console.error('Error in emergency shutdown:', err);
+          }
+        } else {
+          console.error('WARNING: GPIO unavailable - cannot shut down heater!');
+        }
+        consecutiveFailures = MAX_CONSECUTIVE_FAILURES; // Trigger safety shutdown
+        controlLoopRunning = false;
+        return;
+      }
+      
+      // Update temperature history for recovery phase detection
+      const now = Date.now();
+      temperatureHistory.push({ temp: temperature, timestamp: now });
+      
+      // Keep only last TEMP_HISTORY_SIZE readings
+      if (temperatureHistory.length > TEMP_HISTORY_SIZE) {
+        temperatureHistory.shift();
+      }
+      
+      // Detect recovery phase: check if temperature dropped significantly (cold water refill)
+      let recoveryPhaseDetected = false;
+      if (temperatureHistory.length >= 10) { // Need at least 10 seconds of history
+        const cutoffTime = now - (RECOVERY_WINDOW_SECONDS * 1000);
+        const recentHistory = temperatureHistory.filter(h => h.timestamp >= cutoffTime);
         
-        // If we dropped significantly and we're below target, we're in recovery
-        // Exit recovery when we reach target or exceed it
-        if (tempDrop >= RECOVERY_DROP_THRESHOLD && temperature < target_temp && temperature < maxTemp) {
-          recoveryPhaseDetected = true;
+        if (recentHistory.length >= 2) {
+          // Find max temperature in the window (before drop)
+          const maxTemp = Math.max(...recentHistory.map(h => h.temp));
+          const currentTemp = temperature;
+          const tempDrop = maxTemp - currentTemp;
+          
+          // If we dropped significantly and we're below target, we're in recovery
+          // Exit recovery when we reach target or exceed it
+          if (tempDrop >= RECOVERY_DROP_THRESHOLD && temperature < target_temp && temperature < maxTemp) {
+            recoveryPhaseDetected = true;
+          }
         }
       }
-    }
-    
-    // Switch PID mode if recovery phase changed
-    // Exit recovery mode when we're close to target (within 5°C) to prevent overshoot
-    if (inRecoveryPhase && temperature >= target_temp - 5.0) {
-      recoveryPhaseDetected = false;
-    }
-    switchPIDMode(recoveryPhaseDetected);
-    
-    // Calculate PID output - PID will use appropriate parameters based on mode (normal or recovery)
-    // Backoff behavior is achieved through proper PID tuning (especially derivative), not JavaScript logic
-    SSROutput = Math.round(pidController.calculate(temperature));
-    
-    // Check for state transition from "off" to "heating" and reset PID to clear integral wind-up
-    // This prevents overshoot when machine starts heating after being off (integral accumulated to MAX)
-    // We need to check state after calculating output to get accurate state detection
-    let outputPercent = (SSROutput / MAX_OUTPUT) * 100;
-    const recordCheck = shouldRecordReading(temperature, outputPercent);
-    const currentState = recordCheck.state;
-    
-    // Detect transition from "off" to "heating" and reset PID once per heating cycle
-    if (previousMachineState === 'off' && currentState === 'heating' && !pidResetOnHeatingStart) {
-      console.log('Detected transition from "off" to "heating" - resetting PID controller to clear integral wind-up');
-      initializePID(); // This creates a new PID instance, resetting _I=0
-      pidResetOnHeatingStart = true; // Prevent multiple resets in same heating cycle
-      // Recalculate output with fresh PID controller
-      SSROutput = Math.round(pidController.calculate(temperature));
-      outputPercent = (SSROutput / MAX_OUTPUT) * 100; // Recalculate outputPercent after reset
-    }
-    
-    // Reset flag when machine goes back to "off" state
-    if (currentState === 'off') {
-      pidResetOnHeatingStart = false;
-    }
-    
-    // CRITICAL: If temperature is at or above target, output must be 0
-    // The boiler has thermal mass and will continue heating even after power is cut
-    
-    if (temperature >= target_temp) {
-      // At or above target - shut off immediately (no exceptions)
-      SSROutput = 0;
+      
+      // Switch PID mode if recovery phase changed
+      // Avoid entering or staying in recovery mode when close to target (within 5°C) to prevent overshoot/flapping
+      if (temperature >= target_temp - 5.0) {
+        recoveryPhaseDetected = false;
+      }
+      switchPIDMode(recoveryPhaseDetected);
+      
+      // Calculate PID output - classic PID with anti-windup and derivative-on-measurement
+      SSROutput = Math.round(pidController.calculate(temperature, now));
+      
+      // Check for state transition from "off" to "heating" and reset PID to clear stale state
+      let outputPercent = (SSROutput / MAX_OUTPUT) * 100;
+      const recordCheck = shouldRecordReading(temperature, outputPercent);
+      const currentState = recordCheck.state;
+      
+      // Detect transition from "off" to "heating" and reset PID once per heating cycle
+      if (previousMachineState === 'off' && currentState === 'heating' && !pidResetOnHeatingStart) {
+        console.log('Detected transition from "off" to "heating" - resetting PID controller');
+        pidController.reset();
+        pidResetOnHeatingStart = true; // Prevent multiple resets in same heating cycle
+        // Recalculate output with fresh PID state
+        SSROutput = Math.round(pidController.calculate(temperature, now));
+        outputPercent = (SSROutput / MAX_OUTPUT) * 100;
+      }
+      
+      // Reset flag when machine goes back to "off" state
+      if (currentState === 'off') {
+        pidResetOnHeatingStart = false;
+      }
+      
+      // Soft safety cutoff: allow classic PID integral to hold steady at target_temp,
+      // but force heater off if overshoot reaches +2.0°C above target.
+      if (temperature >= target_temp + 2.0) {
+        SSROutput = 0;
+        if (DEBUG) {
+          const overshoot = temperature - target_temp;
+          console.log(`Safety cutoff: ${temperature.toFixed(1)}°C (+${overshoot.toFixed(1)}°C over target), output = 0`);
+        }
+      }
+      
+      // Safety: If temperature is significantly above target, log error
+      if (temperature > target_temp + 10.0) {
+        console.error(`EMERGENCY: Temperature ${temperature.toFixed(1)}°C is ${(temperature - target_temp).toFixed(1)}°C above target!`);
+      }
+      
+      // Clamp output to safe range and update logged duty percentage to match actual PWM output
+      SSROutput = Math.max(0, Math.min(MAX_OUTPUT, SSROutput));
+      outputPercent = (SSROutput / MAX_OUTPUT) * 100;
+      
+      // Apply output to heater (only if GPIO available)
+      if (gpioAvailable && boiler) {
+        try {
+          boiler.analogWrite(SSROutput);
+        } catch (err) {
+          console.error('Failed to set PWM output:', err);
+        }
+      } else {
+        console.warn('GPIO unavailable - PID calculated output but cannot control heater');
+      }
+      
+      // Log and record data (conditional on DEBUG mode)
       if (DEBUG) {
-        const overshoot = temperature - target_temp;
-        console.log(`At/Above target: ${temperature.toFixed(1)}°C (${overshoot > 0 ? overshoot.toFixed(1) + '°C over' : 'at target'}), output = 0`);
+        const error = target_temp - temperature;
+        const recoveryStatus = inRecoveryPhase ? ' [RECOVERY]' : '';
+        const t = pidController.lastTerms;
+        console.log(`Temp: ${temperature.toFixed(1)}°C, Target: ${target_temp}°C, Output: ${outputPercent.toFixed(1)}%, Error: ${error.toFixed(1)}°C (P=${t.P.toFixed(1)} I=${t.I.toFixed(1)} D=${t.D.toFixed(1)})${recoveryStatus}`);
       }
+      
+      // Insert to database (non-blocking)
+      insert(temperature, outputPercent).catch(err => {
+        console.error('Failed to insert temperature data:', err);
+      });
+      
+    } catch (err) {
+      console.error('Control loop error:', err.message);
+      // Temperature read failed - don't update PID or heater
+      // Safety mechanism in getTemp() will handle shutdown if needed
+    } finally {
+      controlLoopRunning = false;
     }
-    
-    // Safety: If temperature is significantly above target, log error (output already 0 from above)
-    if (temperature > target_temp + 10.0) {
-      console.error(`EMERGENCY: Temperature ${temperature.toFixed(1)}°C is ${(temperature - target_temp).toFixed(1)}°C above target!`);
-    }
-    
-    // Integral wind-up protection: If output is saturated, don't accumulate more integral
-    // This is handled by clamping, but we can also check if we're at limits
-    if (SSROutput >= MAX_OUTPUT || SSROutput <= 0) {
-      // Output saturated - the PID library should handle this, but we log it
-      if (DEBUG && SSROutput >= MAX_OUTPUT) {
-        console.warn(`Output saturated at maximum (${SSROutput}) - integral may be accumulating`);
-      }
-    }
-    
-    // Clamp output to safe range
-    SSROutput = Math.max(0, Math.min(MAX_OUTPUT, SSROutput));
-    
-    // Apply output to heater (only if GPIO available)
-    if (gpioAvailable && boiler) {
-      try {
-        boiler.analogWrite(SSROutput);
-      } catch (err) {
-        console.error('Failed to set PWM output:', err);
-      }
-    } else {
-      console.warn('GPIO unavailable - PID calculated output but cannot control heater');
-    }
-    
-    // Log and record data (conditional on DEBUG mode)
-    // outputPercent already calculated above for state detection
-    if (DEBUG) {
-      const recoveryStatus = inRecoveryPhase ? ' [RECOVERY]' : '';
-      console.log(`Temp: ${temperature.toFixed(1)}°C, Target: ${target_temp}°C, Output: ${outputPercent.toFixed(1)}%, Error: ${error.toFixed(1)}°C${recoveryStatus}`);
-    }
-    
-    // Insert to database (non-blocking)
-    insert(temperature, outputPercent).catch(err => {
-      console.error('Failed to insert temperature data:', err);
-    });
-    
-  } catch (err) {
-    console.error('Control loop error:', err.message);
-    // Temperature read failed - don't update PID or heater
-    // Safety mechanism in getTemp() will handle shutdown if needed
-  } finally {
-    controlLoopRunning = false;
-  }
-}, 1000);
+  }, 1000);
+
+  //do something when app is closing
+  process.on('exit', exitHandler.bind(null, {cleanup: true}));
+  //catches ctrl+c event
+  process.on('SIGINT', exitHandler.bind(null, {exit: true}));
+  // catches "kill pid" (for example: nodemon restart)
+  process.on('SIGUSR1', exitHandler.bind(null, {exit: true}));
+  process.on('SIGUSR2', exitHandler.bind(null, {exit: true}));
+  //catches uncaught exceptions
+  process.on('uncaughtException', exitHandler.bind(null, {exit: true}));
+}
 
 async function getTemp(callback) {
   return new Promise((resolve, reject) => {
@@ -791,12 +880,8 @@ async function getTemp(callback) {
   });
 }
 
-//do something when app is closing
-process.on('exit', exitHandler.bind(null, {cleanup: true}));
-//catches ctrl+c event
-process.on('SIGINT', exitHandler.bind(null, {exit: true}));
-// catches "kill pid" (for example: nodemon restart)
-process.on('SIGUSR1', exitHandler.bind(null, {exit: true}));
-process.on('SIGUSR2', exitHandler.bind(null, {exit: true}));
-//catches uncaught exceptions
-process.on('uncaughtException', exitHandler.bind(null, {exit: true}));
+if (require.main === module) {
+  start();
+}
+
+module.exports = { ClassicPID };

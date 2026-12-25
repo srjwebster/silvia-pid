@@ -304,10 +304,10 @@ app.post('/api/pid/update', requireApiKey, express.json(), (req, res) => {
     }
     
     // Validate ranges
-    if (parameter.includes('proportional') && numValue > 10) {
+    if (parameter.includes('proportional') && numValue > 50) {
       return res.status(400).json({
         error: 'Invalid value',
-        message: 'Proportional gain should be <= 10'
+        message: 'Proportional gain should be <= 50'
       });
     }
     if (parameter.includes('integral') && numValue > 5) {
@@ -316,10 +316,10 @@ app.post('/api/pid/update', requireApiKey, express.json(), (req, res) => {
         message: 'Integral gain should be <= 5'
       });
     }
-    if (parameter.includes('derivative') && numValue > 100) {
+    if (parameter.includes('derivative') && numValue > 200) {
       return res.status(400).json({
         error: 'Invalid value',
-        message: 'Derivative gain should be <= 100'
+        message: 'Derivative gain should be <= 200'
       });
     }
     
@@ -381,10 +381,10 @@ app.get('/api/pid/update', requireApiKey, (req, res) => {
     }
     
     // Validate ranges
-    if (parameter.includes('proportional') && numValue > 10) {
+    if (parameter.includes('proportional') && numValue > 50) {
       return res.status(400).json({
         error: 'Invalid value',
-        message: 'Proportional gain should be <= 10'
+        message: 'Proportional gain should be <= 50'
       });
     }
     if (parameter.includes('integral') && numValue > 5) {
@@ -393,10 +393,10 @@ app.get('/api/pid/update', requireApiKey, (req, res) => {
         message: 'Integral gain should be <= 5'
       });
     }
-    if (parameter.includes('derivative') && numValue > 100) {
+    if (parameter.includes('derivative') && numValue > 200) {
       return res.status(400).json({
         error: 'Invalid value',
-        message: 'Derivative gain should be <= 100'
+        message: 'Derivative gain should be <= 200'
       });
     }
     

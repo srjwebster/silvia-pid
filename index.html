@@ -1122,15 +1122,15 @@
                                 <div class="pid-grid">
                                     <fieldset class="pid-set">
                                         <legend>Normal</legend>
-                                        <label class="pid-field"><span>Kp</span><input class="field" type="number" id="pid_proportional" min="0" max="10" step="0.1" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Kp</span><input class="field" type="number" id="pid_proportional" min="0" max="50" step="0.1" inputmode="decimal"></label>
                                         <label class="pid-field"><span>Ki</span><input class="field" type="number" id="pid_integral" min="0" max="5" step="0.01" inputmode="decimal"></label>
-                                        <label class="pid-field"><span>Kd</span><input class="field" type="number" id="pid_derivative" min="0" max="100" step="1" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Kd</span><input class="field" type="number" id="pid_derivative" min="0" max="200" step="1" inputmode="decimal"></label>
                                     </fieldset>
                                     <fieldset class="pid-set">
                                         <legend>Recovery</legend>
-                                        <label class="pid-field"><span>Kp</span><input class="field" type="number" id="pid_recovery_proportional" min="0" max="10" step="0.1" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Kp</span><input class="field" type="number" id="pid_recovery_proportional" min="0" max="50" step="0.1" inputmode="decimal"></label>
                                         <label class="pid-field"><span>Ki</span><input class="field" type="number" id="pid_recovery_integral" min="0" max="5" step="0.01" inputmode="decimal"></label>
-                                        <label class="pid-field"><span>Kd</span><input class="field" type="number" id="pid_recovery_derivative" min="0" max="100" step="1" inputmode="decimal"></label>
+                                        <label class="pid-field"><span>Kd</span><input class="field" type="number" id="pid_recovery_derivative" min="0" max="200" step="1" inputmode="decimal"></label>
                                     </fieldset>
                                 </div>
                                 <p class="hint" id="pidError" hidden></p>
@@ -1169,12 +1169,12 @@
                 steam: [130, 135, 140, 145]
             };
             const PID_PARAMS = [
-                { key: 'proportional', label: 'Kp', max: 10, def: 3.0 },
-                { key: 'integral', label: 'Ki', max: 5, def: 0.05 },
-                { key: 'derivative', label: 'Kd', max: 100, def: 30.0 },
-                { key: 'recovery_proportional', label: 'Recovery Kp', max: 10, def: 4.0 },
-                { key: 'recovery_integral', label: 'Recovery Ki', max: 5, def: 0.08 },
-                { key: 'recovery_derivative', label: 'Recovery Kd', max: 100, def: 35.0 }
+                { key: 'proportional', label: 'Kp', max: 50, def: 14.0 },
+                { key: 'integral', label: 'Ki', max: 5, def: 0.06 },
+                { key: 'derivative', label: 'Kd', max: 200, def: 145.0 },
+                { key: 'recovery_proportional', label: 'Recovery Kp', max: 50, def: 15.0 },
+                { key: 'recovery_integral', label: 'Recovery Ki', max: 5, def: 0.03 },
+                { key: 'recovery_derivative', label: 'Recovery Kd', max: 200, def: 160.0 }
             ];
             const STATE_META = {
                 ready: { label: 'Ready', desc: 'At or near the setpoint. Pull a shot.' },
