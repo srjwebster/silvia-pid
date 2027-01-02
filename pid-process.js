@@ -15,7 +15,8 @@ class ClassicPID {
     Kd = 75.0,
     minOutput = 0,
     maxOutput = 255,
-    maxIntegral = maxOutput * 0.25,
+    maxIntegral = maxOutput * 0.12,
+    integralBand = 4.0,
     dFilterAlpha = 0.3,
   } = {}) {
     this.setpoint = setpoint;
@@ -25,6 +26,7 @@ class ClassicPID {
     this.minOutput = minOutput;
     this.maxOutput = maxOutput;
     this.maxIntegral = maxIntegral;
+    this.integralBand = integralBand;
     this.dFilterAlpha = dFilterAlpha;
 
     this.integral = 0;
@@ -76,21 +78,33 @@ class ClassicPID {
     }
     this.prevTemp = temperature;
 
-    // Conditional anti-windup: only integrate when output is not saturating in the error direction
-    const candidateI = Math.max(0, Math.min(this.maxIntegral, this.integral + this.Ki * error * dt));
-    const unclamped = P + candidateI + D;
+    // Conditional anti-windup:
+    // 1. Only accumulate positive integral within integralBand of setpoint (prevents warmup windup).
+    // 2. Do not integrate further into saturation.
+    // 3. Unwind 3x faster when above setpoint so residual I cannot hold boiler hot.
+    const inBand = Math.abs(error) <= this.integralBand;
+    let nextI = this.integral;
+    if (error < 0) {
+      nextI = Math.max(0, this.integral + this.Ki * error * dt * 3.0);
+    } else if (inBand) {
+      nextI = Math.min(this.maxIntegral, this.integral + this.Ki * error * dt);
+    }
+
+    const unclamped = P + nextI + D;
     const saturatingHigh = unclamped > this.maxOutput && error > 0;
     const saturatingLow = unclamped < this.minOutput && error < 0;
 
     if (!saturatingHigh && !saturatingLow) {
-      this.integral = candidateI;
+      this.integral = nextI;
     }
 
-    const rawOutput = P + this.integral + D;
+    // Never allow positive D (from cooling) to fire heater when already at/above setpoint
+    const effectiveD = error <= 0 && D > 0 ? 0 : D;
+    const rawOutput = error <= 0 ? 0 : (P + this.integral + effectiveD);
     const output = Math.max(this.minOutput, Math.min(this.maxOutput, rawOutput));
     const saturated = rawOutput > this.maxOutput || rawOutput < this.minOutput;
 
-    this.lastTerms = { P, I: this.integral, D, output, saturated };
+    this.lastTerms = { P, I: this.integral, D: effectiveD, output, saturated };
     return output;
   }
 }
@@ -732,13 +746,12 @@ function start() {
         pidResetOnHeatingStart = false;
       }
       
-      // Soft safety cutoff: allow classic PID integral to hold steady at target_temp,
-      // but force heater off if overshoot reaches +2.0°C above target.
-      if (temperature >= target_temp + 2.0) {
+      // Hard cutoff at target: never fire the heater at or above setpoint
+      if (temperature >= target_temp) {
         SSROutput = 0;
         if (DEBUG) {
           const overshoot = temperature - target_temp;
-          console.log(`Safety cutoff: ${temperature.toFixed(1)}°C (+${overshoot.toFixed(1)}°C over target), output = 0`);
+          console.log(`At/Above target: ${temperature.toFixed(1)}°C (${overshoot > 0 ? overshoot.toFixed(1) + '°C over' : 'at target'}), output = 0`);
         }
       }
       

@@ -74,6 +74,16 @@ test('ClassicPID preserves integral and measurement state across bumpless setTun
   assert.equal(pid.prevTemp, 100);
 });
 
+test('ClassicPID never fires heater at or above setpoint even with residual integral', () => {
+  const pid = new ClassicPID({ setpoint: 102, Kp: 14, Ki: 0.06, Kd: 145 });
+  pid.integral = 30;
+  // Simulate cooling down from 104.0 to 103.5 (above target)
+  assert.equal(pid.calculate(104.0, 1000), 0);
+  assert.equal(pid.calculate(103.5, 2000), 0);
+  assert.equal(pid.calculate(102.0, 3000), 0);
+  assert.ok(pid.integral < 30, 'integral should unwind when above setpoint');
+});
+
 test('ClassicPID reset clears integral and derivative state', () => {
   const pid = new ClassicPID({ setpoint: 102, Kp: 18, Ki: 0.2, Kd: 50 });
   pid.calculate(100, 1000);
